@@ -20,7 +20,8 @@ class GeneratedSchemaTest extends TestCase
         }
 
         $foreignKeys = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        $this->assertSame(137, (int) $foreignKeys[0]->count);
+        // Includes four forward-only DB-01 constraints in addition to the 137 baseline keys.
+        $this->assertSame(141, (int) $foreignKeys[0]->count);
     }
 
     public function test_foreign_key_migration_rolls_back_and_can_be_reapplied(): void
@@ -29,10 +30,11 @@ class GeneratedSchemaTest extends TestCase
 
         $migration->down();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        $this->assertSame(1, (int) $count[0]->count);
+        // The four DB-01 constraints are from a separate forward migration and remain installed.
+        $this->assertSame(5, (int) $count[0]->count);
 
         $migration->up();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        $this->assertSame(137, (int) $count[0]->count);
+        $this->assertSame(141, (int) $count[0]->count);
     }
 }

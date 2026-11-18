@@ -149,7 +149,9 @@ def main():
         expected[f"2026_11_17_{sequence:06d}_create_{table['name']}_table.php"] = create_migration(table)
         sequence += 1
     expected["2026_11_18_000001_add_dbml_foreign_keys.php"] = foreign_migration(tables)
-    existing = {p.name for p in MIGRATIONS.glob("2026_*.php")}
+    existing = {p.name for p in MIGRATIONS.glob("2026_11_17_*_create_*_table.php")}
+    existing.add("2026_11_18_000001_add_dbml_foreign_keys.php")
+    existing = {name for name in existing if (MIGRATIONS / name).exists()}
     if args.check:
         errors = []
         for name, content in expected.items():

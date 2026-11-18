@@ -1,0 +1,45 @@
+// Canonical companion contract for the forward-only DB-01 extension.
+// The v3 baseline DBML remains unchanged so deterministic legacy generation stays stable.
+
+Table import_batches {
+  confirmed_by_user_id bigint [ref: > users.id]
+  started_at timestamptz
+  confirmed_at timestamptz
+  finished_at timestamptz
+  source_uploaded_at timestamptz
+  source_format varchar(20)
+  source_sheet varchar(100)
+  schema_version varchar(30)
+  valid_rows int
+  imported_rows int
+  error_message text
+}
+
+Table import_rows {
+  employee_id bigint [ref: > employees.id]
+  processed_at timestamptz
+}
+
+Table payroll_runs {
+  source_import_batch_id bigint [ref: > import_batches.id]
+}
+
+Table payroll_items {
+  source_import_row_id bigint [ref: > import_rows.id]
+  historical_saldo_credito_fiscal decimal(18,4)
+  historical_haber_basico decimal(18,4)
+  historical_sueldo_basico decimal(18,4)
+  historical_bono_antiguedad decimal(18,4)
+  historical_importe_horas_extras decimal(18,4)
+  historical_bono_produccion decimal(18,4)
+  historical_otros_bonos decimal(18,4)
+  historical_importe_dominicales decimal(18,4)
+  historical_total_ganado decimal(18,4)
+  historical_descuento_afp decimal(18,4)
+  historical_descuento_rc_iva decimal(18,4)
+  historical_otros_descuentos decimal(18,4)
+  historical_anticipo_sueldo decimal(18,4)
+  historical_total_descuentos decimal(18,4)
+  historical_liquido_pagable decimal(18,4)
+  historical_snapshot_json jsonb
+}

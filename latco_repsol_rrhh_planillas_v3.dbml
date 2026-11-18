@@ -1,0 +1,821 @@
+// LATCO / REPSOL — Propuesta de base de datos v3.0 (16/11/2026)
+// Motor objetivo: MySQL 8.x; Laravel 12 + Filament 4.
+// Diseño conceptual DBML; no son migraciones ejecutables ni un formato institucional homologado.
+// Las tasas, bases, catálogos, topes y formatos oficiales requieren aprobación normativa vigente.
+Project latco_repsol_rrhh {
+  database_type: 'MySQL'
+  Note: 'Una liquidacion historica aprobada alimenta las boletas y todos los reportes. Valores monetarios DECIMAL y reglas legales versionadas.'
+}
+
+// ======================================================
+// A. EMPRESAS, PERSONAL, CONTRATOS, AFILIACIONES
+// ======================================================
+Table companies {
+  id bigint [pk, increment]
+  code varchar(30) [not null, unique]
+  legal_name varchar(200) [not null]
+  trade_name varchar(150)
+  nit varchar(40)
+  timezone varchar(70) [not null, default: 'America/La_Paz']
+  active boolean [not null, default: true]
+  created_at datetime
+  updated_at datetime
+}
+Table branches {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(30) [not null]
+  name varchar(150) [not null]
+  address varchar(255)
+  active boolean [not null, default: true]
+  indexes { (company_id, code) [unique] }
+}
+Table departments {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(30) [not null]
+  name varchar(150) [not null]
+  indexes { (company_id, code) [unique] }
+}
+Table areas {
+  id bigint [pk, increment]
+  department_id bigint [not null, ref: > departments.id]
+  code varchar(30) [not null]
+  name varchar(150) [not null]
+  indexes { (department_id, code) [unique] }
+}
+Table positions {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(30) [not null]
+  name varchar(150) [not null]
+  indexes { (company_id, code) [unique] }
+}
+Table users {
+  id bigint [pk, increment]
+  name varchar(150) [not null]
+  email varchar(200) [not null, unique]
+  password varchar(255) [not null]
+  active boolean [not null, default: true]
+  created_at datetime
+  updated_at datetime
+  Note: 'Roles y permisos se gestionan mediante Spatie Permission; scoping por empresa y autorización por registro.'
+}
+Table employees {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  user_id bigint [ref: > users.id, unique]
+  employee_code varchar(40) [not null]
+  document_type varchar(12) [not null, note: 'Catálogo verificado: CI/EX/etc.']
+  identity_document varchar(60) [not null]
+  identity_complement varchar(12)
+  first_name varchar(100) [not null]
+  middle_name varchar(100)
+  first_surname varchar(100) [not null]
+  second_surname varchar(100)
+  married_surname varchar(100)
+  date_of_birth date
+  hire_date date [not null]
+  seniority_date date [not null]
+  termination_date date
+  status varchar(25) [not null, note: 'ACTIVE, INACTIVE, TERMINATED, SUSPENDED']
+  created_at datetime
+  updated_at datetime
+  indexes {
+    (company_id, employee_code) [unique]
+    (company_id, document_type, identity_document, identity_complement)
+  }
+  Note: 'Evitar nombre completo como llave. Complemento de CI opcional; aplicar política anti-duplicados con nulos.'
+}
+Table employment_contracts {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  contract_code varchar(60)
+  contract_type varchar(40) [not null]
+  start_date date [not null]
+  end_date date
+  status varchar(25) [not null]
+  created_at datetime
+  updated_at datetime
+  indexes { (employee_id, start_date) }
+}
+Table employee_assignments {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  branch_id bigint [not null, ref: > branches.id]
+  department_id bigint [not null, ref: > departments.id]
+  area_id bigint [ref: > areas.id]
+  position_id bigint [not null, ref: > positions.id]
+  supervisor_employee_id bigint [ref: > employees.id]
+  valid_from date [not null]
+  valid_to date
+  indexes { (employee_id, valid_from) [unique] }
+  Note: 'Sin solapamiento de asignaciones; validar que las unidades sean de la misma empresa.'
+}
+Table salary_history {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  contract_id bigint [ref: > employment_contracts.id]
+  base_salary decimal(18,2) [not null]
+  currency char(3) [not null, default: 'BOB']
+  valid_from date [not null]
+  valid_to date
+  approved_by_user_id bigint [ref: > users.id]
+  indexes { (employee_id, valid_from) [unique] }
+}
+Table employee_bank_accounts {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  bank_name varchar(120) [not null]
+  account_last4 char(4)
+  encrypted_account text [not null, note: 'Cifrar a nivel de aplicación, nunca exportar sin autorización.']
+  valid_from date [not null]
+  valid_to date
+}
+Table institutions {
+  id bigint [pk, increment]
+  code varchar(30) [not null, unique, note: 'GESTORA, CNS, SIN u otras entidades aplicables']
+  name varchar(180) [not null]
+  category varchar(30) [not null, note: 'PENSION, HEALTH, TAX, OTHER']
+  active boolean [not null, default: true]
+}
+Table company_institution_registrations {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  branch_id bigint [ref: > branches.id]
+  institution_id bigint [not null, ref: > institutions.id]
+  registration_type varchar(50) [not null]
+  registration_code varchar(100) [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes { (company_id, institution_id, registration_type, valid_from) }
+  Note: 'Registro patronal y códigos de establecimiento vigentes; no confundir con el NIT.'
+}
+Table employee_affiliations {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  institution_id bigint [not null, ref: > institutions.id]
+  affiliation_type varchar(30) [not null, note: 'CUA, NUM_ASEGURADO, SALUD, OTRO']
+  affiliation_number varchar(100) [not null]
+  valid_from date [not null]
+  valid_to date
+  verified_at datetime
+  indexes { (employee_id, institution_id, affiliation_type, valid_from) [unique] }
+  Note: 'Historial de afiliaciones SIP y caja de salud; restringir acceso a datos sensibles.'
+}
+Table institution_catalog_values {
+  id bigint [pk, increment]
+  institution_id bigint [not null, ref: > institutions.id]
+  catalog_name varchar(60) [not null, note: 'TIPO_ASEGURADO, NOVEDAD, TIPO_DOCUMENTO...']
+  official_code varchar(60) [not null]
+  label varchar(200) [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes { (institution_id, catalog_name, official_code, valid_from) [unique] }
+}
+Table employee_insurance_periods {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  institution_id bigint [not null, ref: > institutions.id]
+  insured_type_code varchar(60) [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes { (employee_id, institution_id, valid_from) [unique] }
+  Note: 'Clasificación por institución y fecha; mapear a catálogo oficial vigente.'
+}
+Table employee_novelties {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  institution_id bigint [ref: > institutions.id]
+  official_catalog_value_id bigint [ref: > institution_catalog_values.id]
+  novelty_type varchar(40) [not null, note: 'INGRESO, RETIRO, CAMBIO u otra novedad']
+  effective_date date [not null]
+  source_type varchar(45)
+  source_id bigint
+  status varchar(25) [not null, note: 'DRAFT, VERIFIED, VOID']
+  notes text
+  indexes { (employee_id, effective_date) }
+}
+
+// ======================================================
+// B. CALENDARIO, VACACIONES Y AUSENCIAS
+// ======================================================
+Table work_schedules {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(30) [not null]
+  name varchar(150) [not null]
+  late_tolerance_minutes int [not null, default: 0]
+  active boolean [not null, default: true]
+  indexes { (company_id, code) [unique] }
+}
+Table work_schedule_days {
+  id bigint [pk, increment]
+  schedule_id bigint [not null, ref: > work_schedules.id]
+  iso_weekday int [not null, note: '1 lunes .. 7 domingo']
+  is_working boolean [not null]
+  morning_start time
+  morning_end time
+  afternoon_start time
+  afternoon_end time
+  indexes { (schedule_id, iso_weekday) [unique] }
+}
+Table employee_schedule_assignments {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  schedule_id bigint [not null, ref: > work_schedules.id]
+  valid_from date [not null]
+  valid_to date
+  indexes { (employee_id, valid_from) [unique] }
+}
+Table non_working_days {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  branch_id bigint [ref: > branches.id]
+  calendar_date date [not null]
+  label varchar(160) [not null]
+  day_type varchar(35) [not null]
+  affects_vacation boolean [not null, default: true]
+  affects_attendance boolean [not null, default: true]
+  indexes { (company_id, calendar_date) }
+}
+Table leave_policies {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(30) [not null]
+  name varchar(120) [not null]
+  grant_method varchar(35) [not null, default: 'ANNIVERSARY']
+  allow_negative_balance boolean [not null, default: false]
+  carryover_rule varchar(40) [not null, default: 'PENDING_VALIDATION']
+  feb29_rule varchar(40) [not null, default: 'PENDING_VALIDATION']
+  active boolean [not null, default: true]
+  indexes { (company_id, code) [unique] }
+}
+Table vacation_entitlement_tiers {
+  id bigint [pk, increment]
+  policy_id bigint [not null, ref: > leave_policies.id]
+  min_completed_years int [not null]
+  max_completed_years int
+  annual_days decimal(10,2) [not null]
+  effective_from date [not null]
+  effective_to date
+  indexes { (policy_id, effective_from, min_completed_years) [unique] }
+  Note: 'Días por antigüedad sujetos a revisión jurídica boliviana.'
+}
+Table employee_leave_policies {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  policy_id bigint [not null, ref: > leave_policies.id]
+  valid_from date [not null]
+  valid_to date
+  indexes { (employee_id, valid_from) [unique] }
+}
+Table leave_request_types {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(35) [not null]
+  name varchar(100) [not null]
+  charges_vacation boolean [not null, default: false]
+  requires_approval boolean [not null, default: true]
+  indexes { (company_id, code) [unique] }
+}
+Table leave_reasons {
+  id bigint [pk, increment]
+  request_type_id bigint [not null, ref: > leave_request_types.id]
+  code varchar(35) [not null]
+  name varchar(160) [not null]
+  active boolean [not null, default: true]
+  indexes { (request_type_id, code) [unique] }
+}
+Table leave_requests {
+  id bigint [pk, increment]
+  request_no varchar(45) [not null, unique]
+  employee_id bigint [not null, ref: > employees.id]
+  request_type_id bigint [not null, ref: > leave_request_types.id]
+  reason_id bigint [ref: > leave_reasons.id]
+  approver_employee_id bigint [ref: > employees.id]
+  submitted_by_user_id bigint [not null, ref: > users.id]
+  start_date date [not null]
+  end_date date [not null]
+  requested_days decimal(10,2) [not null]
+  applicant_comment text
+  state varchar(25) [not null, note: 'DRAFT, PENDING, APPROVED, REJECTED, CANCELLED']
+  submitted_at datetime
+  decided_at datetime
+  created_at datetime
+  updated_at datetime
+  indexes {
+    (employee_id, start_date, end_date)
+    (approver_employee_id, state)
+  }
+}
+Table leave_request_days {
+  id bigint [pk, increment]
+  request_id bigint [not null, ref: > leave_requests.id]
+  work_date date [not null]
+  portion varchar(15) [not null, note: 'MORNING, AFTERNOON, FULL']
+  scheduled_start time
+  scheduled_end time
+  charge_days decimal(10,2) [not null]
+  schedule_assignment_id bigint [ref: > employee_schedule_assignments.id]
+  indexes { (request_id, work_date) [unique] }
+  Note: 'Lun-vie medio turno 0,50; sábado en turno laborable 1,00; domingo/feriado no laboral 0.'
+}
+Table leave_approval_actions {
+  id bigint [pk, increment]
+  request_id bigint [not null, ref: > leave_requests.id]
+  actor_user_id bigint [not null, ref: > users.id]
+  action varchar(30) [not null, note: 'SUBMIT, APPROVE, REJECT, CANCEL']
+  comment text
+  acted_at datetime [not null]
+  indexes { (request_id, acted_at) }
+}
+Table vacation_grants {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  policy_id bigint [not null, ref: > leave_policies.id]
+  anniversary_date date [not null]
+  completed_service_years int [not null]
+  days_awarded decimal(10,2) [not null]
+  policy_tier_id bigint [ref: > vacation_entitlement_tiers.id]
+  created_at datetime
+  indexes { (employee_id, anniversary_date) [unique] }
+}
+Table vacation_ledger {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  entry_date date [not null]
+  recorded_at datetime [not null]
+  entry_type varchar(35) [not null, note: 'OPENING, GRANT, LEAVE, REVERSAL, ADJUSTMENT']
+  delta_days decimal(10,2) [not null]
+  grant_id bigint [ref: > vacation_grants.id]
+  request_id bigint [ref: > leave_requests.id]
+  request_day_id bigint [ref: > leave_request_days.id]
+  import_row_id bigint [ref: > import_rows.id]
+  reversed_entry_id bigint [ref: > vacation_ledger.id]
+  note text
+  actor_user_id bigint [ref: > users.id]
+  source_key varchar(160) [not null, unique]
+  indexes { (employee_id, entry_date) }
+  Note: 'Libro de movimientos idempotente; saldos = suma de delta_days a fecha efectiva.'
+}
+
+// ======================================================
+// C. IMPORTACIONES, BIOMÉTRICOS Y CONCILIACIÓN
+// ======================================================
+Table import_batches {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  import_type varchar(45) [not null, note: 'EMPLOYEE, ATTENDANCE, OPENING_BALANCES, SALARY, OTHER']
+  original_filename varchar(255) [not null]
+  file_checksum varchar(80) [not null]
+  storage_path varchar(500)
+  cutoff_date date
+  column_mapping_json json
+  status varchar(25) [not null, note: 'UPLOADED, VALIDATED, COMMITTED, FAILED, REVERTED']
+  total_rows int [not null, default: 0]
+  accepted_rows int [not null, default: 0]
+  rejected_rows int [not null, default: 0]
+  actor_user_id bigint [not null, ref: > users.id]
+  committed_at datetime
+  created_at datetime
+  indexes { (company_id, import_type, file_checksum) }
+}
+Table import_rows {
+  id bigint [pk, increment]
+  batch_id bigint [not null, ref: > import_batches.id]
+  row_number int [not null]
+  external_key varchar(120)
+  row_data_json json [not null]
+  validation_errors_json json
+  status varchar(25) [not null]
+  indexes { (batch_id, row_number) [unique] }
+}
+Table biometric_devices {
+  id bigint [pk, increment]
+  branch_id bigint [not null, ref: > branches.id]
+  code varchar(40) [not null]
+  name varchar(130) [not null]
+  timezone varchar(70) [not null, default: 'America/La_Paz']
+  indexes { (branch_id, code) [unique] }
+}
+Table employee_biometric_ids {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  device_id bigint [ref: > biometric_devices.id]
+  external_code varchar(80) [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes {
+    (external_code, valid_from)
+    (employee_id, valid_from)
+  }
+  Note: 'Resolver códigos biométricos por rango de vigencia sin cruzar por nombre.'
+}
+Table attendance_events {
+  id bigint [pk, increment]
+  import_row_id bigint [ref: > import_rows.id]
+  device_id bigint [ref: > biometric_devices.id]
+  employee_id bigint [ref: > employees.id]
+  biometric_code_raw varchar(80) [not null]
+  occurred_at datetime [not null]
+  direction varchar(15) [note: 'IN, OUT, UNKNOWN']
+  event_fingerprint varchar(120) [not null, unique]
+  raw_payload_json json
+  indexes { (employee_id, occurred_at) }
+  Note: 'Marcaciones originales inmutables. Hora de origen y zona horaria se normalizan en importación.'
+}
+Table attendance_days {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  work_date date [not null]
+  schedule_assignment_id bigint [ref: > employee_schedule_assignments.id]
+  expected_start time
+  expected_end time
+  actual_first_in datetime
+  actual_last_out datetime
+  late_minutes int [not null, default: 0]
+  status varchar(35) [not null, note: 'PRESENT, LATE, ABSENT, INCOMPLETE, LEAVE, HOLIDAY, OFF']
+  calculation_version int [not null, default: 1]
+  processed_at datetime
+  indexes {
+    (employee_id, work_date) [unique]
+    (work_date, status)
+  }
+}
+Table attendance_incidents {
+  id bigint [pk, increment]
+  attendance_day_id bigint [not null, ref: > attendance_days.id]
+  incident_type varchar(40) [not null, note: 'LATE, ABSENCE, MISSING_PUNCH, OTHER']
+  minutes int
+  state varchar(30) [not null, note: 'PENDING, JUSTIFIED, UNJUSTIFIED, DISMISSED']
+  justification text
+  created_at datetime
+  updated_at datetime
+  indexes { (attendance_day_id, incident_type) }
+}
+Table attendance_reviews {
+  id bigint [pk, increment]
+  incident_id bigint [not null, ref: > attendance_incidents.id]
+  reviewer_user_id bigint [not null, ref: > users.id]
+  previous_state varchar(30) [not null]
+  new_state varchar(30) [not null]
+  comment text
+  reviewed_at datetime [not null]
+}
+
+// ======================================================
+// D. NÓMINA MENSUAL (FUENTE ÚNICA DE LA VERDAD)
+// ======================================================
+Table payroll_periods {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  year int [not null]
+  month int [not null]
+  period_start date [not null]
+  period_end date [not null]
+  status varchar(30) [not null, note: 'OPEN, PROCESSING, REVIEW, APPROVED, CLOSED']
+  closed_at datetime
+  closed_by_user_id bigint [ref: > users.id]
+  indexes { (company_id, year, month) [unique] }
+}
+Table payroll_runs {
+  id bigint [pk, increment]
+  period_id bigint [not null, ref: > payroll_periods.id]
+  run_version int [not null]
+  status varchar(30) [not null, note: 'DRAFT, VALIDATED, APPROVED, CLOSED, SUPERSEDED']
+  calculation_config_json json [not null]
+  generated_by_user_id bigint [not null, ref: > users.id]
+  generated_at datetime [not null]
+  approved_by_user_id bigint [ref: > users.id]
+  approved_at datetime
+  closed_at datetime
+  indexes { (period_id, run_version) [unique] }
+  Note: 'Solo una corrida canónica cerrada por periodo mediante lock y regla de negocio transaccional.'
+}
+Table payroll_concepts {
+  id bigint [pk, increment]
+  company_id bigint [not null, ref: > companies.id]
+  code varchar(45) [not null]
+  label varchar(140) [not null]
+  concept_type varchar(35) [not null, note: 'EARNING, DEDUCTION, EMPLOYER_CONTRIBUTION']
+  contributes_to_tax_base boolean [not null, default: false]
+  active boolean [not null, default: true]
+  indexes { (company_id, code) [unique] }
+}
+Table payroll_concept_rules {
+  id bigint [pk, increment]
+  concept_id bigint [not null, ref: > payroll_concepts.id]
+  version_number int [not null]
+  calculation_method varchar(35) [not null, note: 'FIXED, PERCENT, UNIT_RATE, APPROVED_STRATEGY']
+  config_json json [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes { (concept_id, version_number) [unique] }
+  Note: 'No SQL ni código ejecutable arbitrario en expresiones de configuración.'
+}
+Table employee_recurring_concepts {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  concept_id bigint [not null, ref: > payroll_concepts.id]
+  amount decimal(18,2) [not null]
+  valid_from date [not null]
+  valid_to date
+  indexes { (employee_id, concept_id, valid_from) }
+}
+Table payroll_adjustments {
+  id bigint [pk, increment]
+  period_id bigint [not null, ref: > payroll_periods.id]
+  employee_id bigint [not null, ref: > employees.id]
+  concept_id bigint [not null, ref: > payroll_concepts.id]
+  amount decimal(18,2) [not null]
+  memo text
+  state varchar(30) [not null, note: 'DRAFT, APPROVED, VOID']
+  created_by_user_id bigint [not null, ref: > users.id]
+  approved_by_user_id bigint [ref: > users.id]
+  created_at datetime
+}
+Table payroll_items {
+  id bigint [pk, increment]
+  run_id bigint [not null, ref: > payroll_runs.id]
+  employee_id bigint [not null, ref: > employees.id]
+  salary_snapshot decimal(18,2) [not null]
+  currency char(3) [not null, default: 'BOB']
+  worked_days decimal(10,2) [not null, default: 0]
+  contributed_days decimal(10,2) [not null, default: 0]
+  unjustified_absence_days decimal(10,2) [not null, default: 0]
+  late_distinct_days int [not null, default: 0]
+  late_discount_equivalent_days int [not null, default: 0]
+  total_earnings decimal(18,2) [not null, default: 0]
+  total_deductions decimal(18,2) [not null, default: 0]
+  employer_contributions decimal(18,2) [not null, default: 0]
+  net_pay decimal(18,2) [not null, default: 0]
+  snapshot_json json [not null, note: 'CI, complemento, apellidos, CUA, cargo, área, afiliaciones y contrato al cierre']
+  indexes { (run_id, employee_id) [unique] }
+  Note: 'Una fila por trabajador y corrida; datos sensibles del snapshot protegidos.'
+}
+Table payroll_item_lines {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id]
+  concept_id bigint [not null, ref: > payroll_concepts.id]
+  concept_rule_id bigint [ref: > payroll_concept_rules.id]
+  concept_code_snapshot varchar(45) [not null]
+  concept_label_snapshot varchar(140) [not null]
+  quantity decimal(12,4) [not null, default: 1]
+  unit_rate decimal(18,4)
+  amount decimal(18,2) [not null]
+  source_type varchar(40)
+  source_id bigint
+  indexes { (payroll_item_id, concept_id) }
+  Note: 'Deducciones laborales disminuyen líquido; aportes patronales se excluyen del neto.'
+}
+Table payroll_item_attendance {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id]
+  attendance_day_id bigint [not null, ref: > attendance_days.id]
+  counted_as_late boolean [not null, default: false]
+  counted_as_absence boolean [not null, default: false]
+  decision_note text
+  indexes { (payroll_item_id, attendance_day_id) [unique] }
+}
+Table payroll_documents {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id]
+  document_kind varchar(35) [not null, note: 'PAYSLIP, CORRECTION, OTHER']
+  storage_disk varchar(50) [not null]
+  storage_path varchar(500) [not null]
+  checksum varchar(80) [not null]
+  generated_at datetime [not null]
+  indexes { (payroll_item_id, document_kind) }
+  Note: 'Almacenar PDFs en disco privado, nunca en rutas públicas.'
+}
+
+// ======================================================
+// E. OBLIGACIONES SIP / CNS / RC-IVA Y APORTES
+// ======================================================
+Table legal_obligation_types {
+  id bigint [pk, increment]
+  institution_id bigint [ref: > institutions.id]
+  code varchar(60) [not null, unique]
+  name varchar(180) [not null]
+  obligation_group varchar(35) [not null, note: 'SIP, SOLIDARY, RISK, HOUSING, HEALTH, RCIVA']
+  liable_party varchar(25) [not null, note: 'EMPLOYEE, EMPLOYER, TAX_WITHHOLDING']
+  payroll_concept_id bigint [ref: > payroll_concepts.id]
+  active boolean [not null, default: true]
+  Note: 'Catálogo sin porcentajes fijos. El mapa de tipo de obligación con concepto de nómina es unívoco por configuración.'
+}
+Table legal_rate_versions {
+  id bigint [pk, increment]
+  obligation_type_id bigint [not null, ref: > legal_obligation_types.id]
+  insured_type_code varchar(60) [not null, default: 'ALL']
+  version_number int [not null]
+  calculation_method varchar(35) [not null, note: 'FIXED, PERCENT, BRACKET, APPROVED_STRATEGY']
+  rate decimal(12,8)
+  minimum_base decimal(18,2)
+  maximum_base decimal(18,2)
+  parameters_json json [not null, note: 'Tramos, límites, base, redondeo, fuente legal y validación interna']
+  valid_from date [not null]
+  valid_to date
+  approved_by_user_id bigint [ref: > users.id]
+  approved_at datetime
+  indexes { (obligation_type_id, version_number, insured_type_code) [unique] }
+  Note: 'No completar tasas legales sin fuente oficial y vigencia confirmadas.'
+}
+Table payroll_contributions {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id]
+  obligation_type_id bigint [not null, ref: > legal_obligation_types.id]
+  rate_version_id bigint [not null, ref: > legal_rate_versions.id]
+  payroll_item_line_id bigint [ref: > payroll_item_lines.id]
+  component_key varchar(40) [not null, default: 'MAIN']
+  liable_party varchar(25) [not null]
+  calculation_base decimal(18,2) [not null]
+  applied_rate decimal(12,8)
+  amount decimal(18,2) [not null]
+  calculation_snapshot_json json
+  indexes {
+    (payroll_item_id, obligation_type_id, component_key) [unique]
+    (rate_version_id)
+  }
+  Note: 'Cada contribución corresponde a UN trabajador/obligación/componente y enlaza su línea salarial cuando afecta la nómina; no duplicar en reportes.'
+}
+Table f110_submissions {
+  id bigint [pk, increment]
+  employee_id bigint [not null, ref: > employees.id]
+  period_id bigint [not null, ref: > payroll_periods.id]
+  declared_credit decimal(18,2) [not null, default: 0]
+  accepted_credit decimal(18,2) [not null, default: 0]
+  submitted_at datetime
+  reviewed_by_user_id bigint [ref: > users.id]
+  status varchar(25) [not null, note: 'RECEIVED, REVIEWED, REJECTED']
+  supporting_document_id bigint [ref: > attached_documents.id]
+  indexes { (employee_id, period_id) [unique] }
+  Note: 'Respaldo documental de créditos declarados; sin asumir equivalencia de crédito declarado y aplicado.'
+}
+Table rciva_monthly_results {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id, unique]
+  legal_rate_version_id bigint [ref: > legal_rate_versions.id]
+  f110_submission_id bigint [ref: > f110_submissions.id]
+  taxable_base decimal(18,2) [not null, default: 0]
+  calculated_tax decimal(18,2) [not null, default: 0]
+  previous_credit_balance decimal(18,2) [not null, default: 0]
+  recognized_credit decimal(18,2) [not null, default: 0]
+  applied_credit decimal(18,2) [not null, default: 0]
+  tax_withheld decimal(18,2) [not null, default: 0]
+  ending_credit_balance decimal(18,2) [not null, default: 0]
+  snapshot_json json [not null]
+  Note: 'Historial fiscal mensual derivado de regla versionada y soportes; la retención debe coincidir con nómina.'
+}
+
+// ======================================================
+// F. VERSIONADO DE FORMATOS, ARCHIVOS Y BOLETAS
+// ======================================================
+Table report_definitions {
+  id bigint [pk, increment]
+  institution_id bigint [ref: > institutions.id]
+  code varchar(50) [not null, unique]
+  name varchar(180) [not null]
+  report_kind varchar(35) [not null, note: 'INTERNAL, INSTITUTIONAL, PAYSLIP_BATCH']
+  active boolean [not null, default: true]
+  Note: 'SIP, CNS, RCIVA, SOLIDARY, RISK, HOUSING, SECURITY, PAYROLL, PAYSLIP.'
+}
+Table report_template_versions {
+  id bigint [pk, increment]
+  report_definition_id bigint [not null, ref: > report_definitions.id]
+  version_code varchar(50) [not null]
+  output_format varchar(12) [not null, note: 'XLSX, PDF, CSV, TXT, ZIP']
+  source_reference varchar(255)
+  schema_json json [not null, note: 'Hojas, encabezados, orden, tipo, formato, precisión, validaciones']
+  effective_from date [not null]
+  effective_to date
+  validation_status varchar(25) [not null, note: 'DRAFT, TESTED, APPROVED']
+  approved_by_user_id bigint [ref: > users.id]
+  indexes { (report_definition_id, version_code, output_format) [unique] }
+  Note: 'Plantillas institucionales sujetas a muestras completas y homologación; esta base no certifica compatibilidad.'
+}
+Table report_template_fields {
+  id bigint [pk, increment]
+  template_version_id bigint [not null, ref: > report_template_versions.id]
+  column_order int [not null]
+  target_field varchar(100) [not null]
+  source_key varchar(120) [not null, note: 'Clave de diccionario permitida, nunca SQL arbitrario']
+  data_type varchar(30) [not null]
+  required boolean [not null, default: false]
+  options_json json
+  indexes {
+    (template_version_id, column_order) [unique]
+    (template_version_id, target_field) [unique]
+  }
+}
+Table payroll_report_exports {
+  id bigint [pk, increment]
+  payroll_run_id bigint [not null, ref: > payroll_runs.id]
+  report_definition_id bigint [not null, ref: > report_definitions.id]
+  template_version_id bigint [not null, ref: > report_template_versions.id]
+  requested_by_user_id bigint [not null, ref: > users.id]
+  filter_snapshot_json json [not null]
+  export_version int [not null, default: 1]
+  filters_checksum varchar(80) [not null]
+  status varchar(25) [not null, note: 'QUEUED, VALIDATING, FAILED, GENERATED, VALIDATED']
+  row_count int [not null, default: 0]
+  storage_disk varchar(50)
+  storage_path varchar(500)
+  file_checksum varchar(80)
+  generated_at datetime
+  indexes { (payroll_run_id, report_definition_id, template_version_id, filters_checksum, export_version) [unique] }
+  Note: 'Exportación solo de corrida cerrada para documento definitivo. PDF y XLSX son archivos distintos.'
+}
+Table payroll_report_export_rows {
+  id bigint [pk, increment]
+  export_id bigint [not null, ref: > payroll_report_exports.id]
+  payroll_item_id bigint [ref: > payroll_items.id]
+  row_number int [not null]
+  row_data_json json [not null]
+  row_checksum varchar(80)
+  status varchar(25) [not null, note: 'VALID, WARNING, ERROR']
+  indexes {
+    (export_id, row_number) [unique]
+    (payroll_item_id)
+  }
+  Note: 'Dataset intermedio congelado: un reporte no vuelve a calcular sus importes.'
+}
+Table payroll_report_export_totals {
+  id bigint [pk, increment]
+  export_id bigint [not null, ref: > payroll_report_exports.id]
+  control_code varchar(60) [not null]
+  expected_amount decimal(18,2) [not null]
+  exported_amount decimal(18,2) [not null]
+  difference decimal(18,2) [not null]
+  indexes { (export_id, control_code) [unique] }
+}
+Table payroll_report_validation_issues {
+  id bigint [pk, increment]
+  export_id bigint [not null, ref: > payroll_report_exports.id]
+  export_row_id bigint [ref: > payroll_report_export_rows.id]
+  severity varchar(12) [not null, note: 'ERROR, WARNING']
+  field_key varchar(100)
+  issue_code varchar(60) [not null]
+  message text [not null]
+  resolved_at datetime
+  indexes { (export_id, severity) }
+}
+Table pay_stub_issues {
+  id bigint [pk, increment]
+  payroll_item_id bigint [not null, ref: > payroll_items.id]
+  payroll_document_id bigint [not null, ref: > payroll_documents.id]
+  issue_number varchar(80) [not null, unique]
+  issue_version int [not null, default: 1]
+  issued_at datetime [not null]
+  issued_by_user_id bigint [not null, ref: > users.id]
+  replaces_issue_id bigint [ref: > pay_stub_issues.id]
+  indexes { (payroll_item_id, issue_version) [unique] }
+  Note: 'Boleta por trabajador/corrida; la reemisión deja documento histórico y motivo trazable.'
+}
+Table institutional_submissions {
+  id bigint [pk, increment]
+  export_id bigint [not null, ref: > payroll_report_exports.id]
+  institution_id bigint [not null, ref: > institutions.id]
+  submission_type varchar(30) [not null, note: 'DECLARATION, PAYMENT, RECTIFICATION']
+  submission_status varchar(30) [not null, note: 'PENDING, SUBMITTED, ACCEPTED, REJECTED, PAID']
+  external_reference varchar(120)
+  submitted_at datetime
+  payment_at datetime
+  supporting_document_id bigint [ref: > attached_documents.id]
+  recorded_by_user_id bigint [not null, ref: > users.id]
+  notes text
+  Note: 'Constancia de carga/pago manual; generar archivo NO equivale a declarar o pagar.'
+}
+
+// ======================================================
+// G. ARCHIVOS PRIVADOS Y AUDITORÍA
+// ======================================================
+Table attached_documents {
+  id bigint [pk, increment]
+  employee_id bigint [ref: > employees.id]
+  leave_request_id bigint [ref: > leave_requests.id]
+  attendance_incident_id bigint [ref: > attendance_incidents.id]
+  kind varchar(50) [not null]
+  disk varchar(40) [not null]
+  path varchar(500) [not null]
+  checksum varchar(80)
+  uploaded_by_user_id bigint [not null, ref: > users.id]
+  uploaded_at datetime [not null]
+  Note: 'Documento privado con dueño/contexto y permisos explícitos; controlar retención.'
+}
+Table audit_logs {
+  id bigint [pk, increment]
+  actor_user_id bigint [ref: > users.id]
+  entity_type varchar(100) [not null]
+  entity_id bigint [not null]
+  action varchar(50) [not null]
+  old_values_json json
+  new_values_json json
+  request_id varchar(100)
+  created_at datetime [not null]
+  indexes {
+    (entity_type, entity_id, created_at)
+    (actor_user_id, created_at)
+  }
+  Note: 'Auditar descarga, aprobación, cierre, cambios de tasa y reemisiones; enmascarar PII.'
+}

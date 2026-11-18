@@ -1,0 +1,41 @@
+services:
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      APP_URL: http://localhost:${APP_PORT:-8000}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_DATABASE: repsol
+      DB_USERNAME: repsol
+      DB_PASSWORD: repsol-local
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+    ports:
+      - "127.0.0.1:${APP_PORT:-8000}:8000"
+
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: repsol
+      POSTGRES_USER: repsol
+      POSTGRES_PASSWORD: repsol-local
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./.docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U repsol -d repsol"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:

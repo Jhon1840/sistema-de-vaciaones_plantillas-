@@ -44,7 +44,7 @@ class EmployeeImportController extends Controller
 
         $count = $importer->import($request->file('file'), (int) $validated['company_id'], $actor);
 
-        return to_route('admin.employees.import')->with('success', "Imported {$count} employees successfully.");
+        return to_route('admin.employees.import')->with('success', "Cantidad de empleados importados: {$count}.");
     }
 
     public function template(): BinaryFileResponse

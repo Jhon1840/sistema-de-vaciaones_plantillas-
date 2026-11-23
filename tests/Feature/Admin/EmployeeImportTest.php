@@ -193,7 +193,7 @@ class EmployeeImportTest extends TestCase
 
     private function admin(): User
     {
-        return User::factory()->create([
+        return $this->administrativeUser([
             'email' => 'admin@example.test',
             'email_verified_at' => now(),
             'is_admin' => true,

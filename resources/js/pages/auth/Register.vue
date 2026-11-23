@@ -3,6 +3,6 @@ import { Head } from '@inertiajs/vue3';
 </script>
 
 <template>
-    <Head title="Registration disabled" />
-    <p>Public registration is disabled.</p>
+    <Head title="Registro deshabilitado" />
+    <p>El registro público está deshabilitado.</p>
 </template>

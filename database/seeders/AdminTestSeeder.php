@@ -23,6 +23,10 @@ class AdminTestSeeder extends Seeder
             'password' => 'password',
             'is_admin' => true,
         ])->save();
+        DB::table('role_user')->insertOrIgnore([
+            'role_id' => DB::table('roles')->where('key', 'system-admin')->soleValue('id'),
+            'user_id' => $admin->id,
+        ]);
 
         DB::table('companies')->insertOrIgnore([
             'code' => 'DEMO-IMPORT',

@@ -32,7 +32,7 @@ defineOptions({
     layout: {
         breadcrumbs: [
             {
-                title: 'Dashboard',
+                title: 'Inicio',
                 href: dashboard(),
             },
         ],
@@ -41,24 +41,24 @@ defineOptions({
 </script>
 
 <template>
-    <Head title="Dashboard" />
+    <Head title="Inicio" />
 
     <main
         class="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8"
     >
         <section
             aria-labelledby="dashboard-title"
-            class="relative isolate overflow-hidden rounded-2xl bg-primary text-primary-foreground shadow-sm"
+            class="relative isolate overflow-hidden rounded-2xl bg-primary text-primary-foreground shadow-surface"
         >
             <div
                 aria-hidden="true"
-                class="pointer-events-none absolute -top-24 -right-20 z-0 size-72 rounded-full border border-white/10"
+                class="pointer-events-none absolute -top-24 -right-20 z-0 size-72 rounded-full border border-primary-foreground/10"
             >
                 <div
-                    class="absolute inset-8 rounded-full border border-white/10"
+                    class="absolute inset-8 rounded-full border border-primary-foreground/10"
                 />
                 <div
-                    class="absolute inset-16 rounded-full border border-white/10"
+                    class="absolute inset-16 rounded-full border border-primary-foreground/10"
                 />
             </div>
 
@@ -67,29 +67,29 @@ defineOptions({
             >
                 <div class="max-w-2xl">
                     <p
-                        class="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-semibold tracking-[0.12em] text-white uppercase"
+                        class="inline-flex items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold tracking-[0.12em] text-primary-foreground uppercase"
                     >
-                        Help desk workspace
+                        Espacio de soporte
                     </p>
                     <h1
                         id="dashboard-title"
                         class="mt-4 text-3xl font-semibold tracking-tight sm:text-4xl"
                     >
-                        Welcome back<span v-if="firstName"
+                        Bienvenido nuevamente<span v-if="firstName"
                             >, {{ firstName }}</span
                         >
                     </h1>
                     <p
-                        class="mt-3 max-w-xl text-sm leading-6 text-white/80 sm:text-base"
+                        class="mt-3 max-w-xl text-sm leading-6 text-primary-foreground/85 sm:text-base"
                     >
-                        Your home for employee support tools and account
-                        details.
+                        Acceda a las herramientas de personal y a los datos de
+                        su cuenta.
                     </p>
                 </div>
 
                 <div
                     aria-hidden="true"
-                    class="hidden size-20 shrink-0 items-center justify-center rounded-2xl border border-white/15 bg-white/10 sm:flex"
+                    class="hidden size-20 shrink-0 items-center justify-center rounded-2xl border border-primary-foreground/15 bg-primary-foreground/10 sm:flex"
                 >
                     <LifeBuoy class="size-10" :stroke-width="1.75" />
                 </div>
@@ -113,18 +113,18 @@ defineOptions({
                         <p
                             class="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase"
                         >
-                            Organization
+                            Organización
                         </p>
                         <h2
                             id="employee-records-title"
                             class="mt-1 text-lg font-semibold tracking-tight text-card-foreground"
                         >
-                            Employee records
+                            Datos del personal
                         </h2>
                         <p
                             class="mt-2 max-w-xl text-sm leading-6 text-muted-foreground"
                         >
-                            Keep employee records ready for your help desk team.
+                            Mantenga actualizados los datos del personal.
                         </p>
                     </div>
                 </div>
@@ -134,11 +134,11 @@ defineOptions({
                 >
                     <p class="text-sm text-muted-foreground">
                         <template v-if="page.props.auth.user?.is_admin">
-                            Add employees using the XLSX import template.
+                            Agregue empleados con la plantilla XLSX.
                         </template>
                         <template v-else>
-                            Employee record management is available to
-                            administrators.
+                            La gestión del personal está disponible para
+                            administradores.
                         </template>
                     </p>
 
@@ -149,7 +149,7 @@ defineOptions({
                         class="h-11"
                     >
                         <Link href="/admin/employees/import">
-                            Import employees
+                            Importar empleados
                             <ArrowRight class="size-4" />
                         </Link>
                     </Button>
@@ -170,7 +170,7 @@ defineOptions({
                         <p
                             class="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase"
                         >
-                            Signed in
+                            Sesión iniciada
                         </p>
                         <h2
                             id="account-title"
@@ -183,7 +183,7 @@ defineOptions({
                         >
                             {{
                                 page.props.auth.user?.email ||
-                                'Account details unavailable'
+                                'Datos de la cuenta no disponibles'
                             }}
                         </p>
                     </div>
@@ -195,7 +195,7 @@ defineOptions({
                     class="mt-6 h-11 w-full justify-between rounded-lg"
                 >
                     <Link :href="edit()">
-                        Manage profile
+                        Administrar perfil
                         <ArrowRight class="size-4" />
                     </Link>
                 </Button>
@@ -215,16 +215,17 @@ defineOptions({
                 <p
                     class="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase"
                 >
-                    Need help?
+                    ¿Necesita ayuda?
                 </p>
                 <h2
                     id="support-note-title"
                     class="mt-1 font-semibold text-foreground"
                 >
-                    Contact your local support administrator
+                    Contacte al administrador de soporte
                 </h2>
                 <p class="mt-1 text-sm leading-6 text-muted-foreground">
-                    They can help with access to your account and workspace.
+                    Puede ayudarle a recuperar el acceso a su cuenta y al
+                    sistema.
                 </p>
             </div>
         </aside>

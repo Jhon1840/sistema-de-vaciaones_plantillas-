@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { Link } from '@inertiajs/vue3';
-import { BookOpen, FolderGit2, LayoutGrid } from '@lucide/vue';
+import { Link, usePage } from '@inertiajs/vue3';
+import { FileSpreadsheet, LayoutGrid, Shield, Users } from '@lucide/vue';
+import { computed } from 'vue';
 import AppLogo from '@/components/AppLogo.vue';
-import NavFooter from '@/components/NavFooter.vue';
 import NavMain from '@/components/NavMain.vue';
 import NavUser from '@/components/NavUser.vue';
 import {
@@ -17,26 +17,27 @@ import {
 import { dashboard } from '@/routes';
 import type { NavItem } from '@/types';
 
-const mainNavItems: NavItem[] = [
+const page = usePage<{ auth: { permissions: string[] } }>();
+const can = (permission: string) => page.props.auth.permissions.includes(permission);
+const mainNavItems = computed<NavItem[]>(() => [
     {
-        title: 'Dashboard',
+        title: 'Inicio',
         href: dashboard(),
         icon: LayoutGrid,
     },
-];
-
-const footerNavItems: NavItem[] = [
-    {
-        title: 'Repository',
-        href: 'https://github.com/laravel/vue-starter-kit',
-        icon: FolderGit2,
-    },
-    {
-        title: 'Documentation',
-        href: 'https://laravel.com/docs/starter-kits#vue',
-        icon: BookOpen,
-    },
-];
+    ...(can('payroll.view')
+        ? [
+              {
+                  title: 'Planillas mensuales',
+                  href: '/admin/payroll',
+                  icon: FileSpreadsheet,
+              },
+          ]
+        : []),
+    ...(can('employees.view') || can('employees.create') ? [{ title: 'Empleados', href: can('employees.view') ? '/admin/employees' : '/admin/employees/create', icon: Users }] : []),
+    ...(can('employees.import') ? [{ title: 'Importar empleados', href: '/admin/employees/import', icon: FileSpreadsheet }] : []),
+    ...(can('access.manage') ? [{ title: 'Roles y permisos', href: '/admin/access', icon: Shield }] : []),
+]);
 </script>
 
 <template>
@@ -58,7 +59,6 @@ const footerNavItems: NavItem[] = [
         </SidebarContent>
 
         <SidebarFooter>
-            <NavFooter :items="footerNavItems" />
             <NavUser />
         </SidebarFooter>
     </Sidebar>

@@ -1,0 +1,72 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+final class AdminAccess
+{
+    public const ADMIN = 'system-admin';
+
+    public const LABELS = [
+        'employees.view' => 'Consultar empleados',
+        'employees.create' => 'Crear empleados',
+        'employees.update' => 'Editar empleados',
+        'employees.archive' => 'Archivar empleados',
+        'employees.sensitive.view' => 'Ver CI, contacto, dirección y salario',
+        'employees.sensitive.update' => 'Editar CI, contacto, dirección y salario',
+        'employees.audit' => 'Consultar historial de cambios',
+        'vacations.view' => 'Consultar vacaciones',
+        'vacations.adjust' => 'Ajustar vacaciones',
+        'employees.import' => 'Importar empleados',
+        'payroll.view' => 'Consultar planillas',
+        'payroll.import' => 'Cargar planillas',
+        'payroll.close' => 'Cerrar planillas',
+        'payroll.report' => 'Descargar informes de planillas',
+        'access.manage' => 'Administrar accesos',
+    ];
+
+    public function permissions(?User $user): array
+    {
+        if (! $user?->active || ! $user->hasVerifiedEmail()) {
+            return [];
+        }
+
+        $roles = DB::table('role_user')->where('user_id', $user->id)
+            ->join('roles', 'roles.id', '=', 'role_user.role_id')
+            ->leftJoin('role_permissions', 'role_permissions.role_id', '=', 'roles.id')
+            ->get(['roles.key', 'role_permissions.permission']);
+
+        if ($roles->contains('key', self::ADMIN)) {
+            return array_keys(self::LABELS);
+        }
+
+        return array_values(array_intersect(
+            array_diff(array_keys(self::LABELS), ['access.manage']),
+            $roles->pluck('permission')->all(),
+        ));
+    }
+
+    public function adminRole(bool $lock = false): int
+    {
+        return (int) DB::table('roles')->where('key', self::ADMIN)->lockForUpdate($lock)->soleValue('id');
+    }
+
+    public function hasOtherEligibleAdmin(int $roleId, int $except): bool
+    {
+        return DB::table('role_user')->join('users', 'users.id', '=', 'role_user.user_id')
+            ->where('role_id', $roleId)->where('users.id', '!=', $except)
+            ->where('users.active', true)->whereNotNull('users.email_verified_at')->exists();
+    }
+
+    public function ensureAdminRemains(int $roleId, User $user, string $field): void
+    {
+        if ($user->active && $user->hasVerifiedEmail()
+            && DB::table('role_user')->where('role_id', $roleId)->where('user_id', $user->id)->exists()
+            && ! $this->hasOtherEligibleAdmin($roleId, $user->id)) {
+            throw ValidationException::withMessages([$field => 'Debe quedar al menos un administrador activo y verificado.']);
+        }
+    }
+}

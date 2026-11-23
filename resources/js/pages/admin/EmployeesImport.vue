@@ -45,7 +45,7 @@ function submit(): void {
 </script>
 
 <template>
-    <Head title="Import employees" />
+    <Head title="Importar empleados" />
 
     <main
         class="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 py-7 sm:px-6 lg:px-8"
@@ -61,19 +61,18 @@ function submit(): void {
                         aria-hidden="true"
                         class="size-2 rounded-full bg-info"
                     />
-                    Administration
+                    Administración
                 </p>
                 <h1
                     class="mt-2 text-3xl font-semibold tracking-tight text-foreground sm:text-4xl"
                 >
-                    Import employees
+                    Importar empleados
                 </h1>
                 <p
                     class="mt-3 text-sm leading-6 text-muted-foreground sm:text-base"
                 >
-                    Upload an XLSX workbook to add employees to a company.
-                    Imports are all-or-nothing; duplicate employee codes are
-                    rejected.
+                    Cargue un archivo XLSX para agregar empleados. Si contiene
+                    errores o códigos duplicados, no se importará ninguna fila.
                 </p>
             </div>
             <a
@@ -82,7 +81,7 @@ function submit(): void {
                 class="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 text-sm font-medium text-foreground shadow-sm transition-[scale,color,background-color,border-color,box-shadow] duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none motion-safe:active:scale-[0.96]"
             >
                 <Download aria-hidden="true" class="size-4" />
-                Download template
+                Descargar plantilla
             </a>
         </header>
 
@@ -106,16 +105,16 @@ function submit(): void {
                         <p
                             class="text-xs font-semibold tracking-[0.12em] text-muted-foreground uppercase"
                         >
-                            Employee directory
+                            Directorio de empleados
                         </p>
                         <h2
                             class="mt-1 text-xl font-semibold tracking-tight text-card-foreground"
                         >
-                            Upload a workbook
+                            Cargar archivo Excel
                         </h2>
                         <p class="mt-2 text-sm leading-6 text-muted-foreground">
-                            Choose the company, then select the employee XLSX
-                            file.
+                            Seleccione la empresa y luego el archivo XLSX de
+                            empleados.
                         </p>
                     </div>
                 </div>
@@ -140,7 +139,7 @@ function submit(): void {
                             for="company_id"
                             class="text-sm font-medium text-foreground"
                         >
-                            Company
+                            Empresa
                         </label>
                         <select
                             id="company_id"
@@ -154,7 +153,9 @@ function submit(): void {
                                     : undefined
                             "
                         >
-                            <option value="" disabled>Select a company</option>
+                            <option value="" disabled>
+                                Seleccione una empresa
+                            </option>
                             <option
                                 v-for="company in companies"
                                 :key="company.id"
@@ -178,7 +179,7 @@ function submit(): void {
                             for="employee-file"
                             class="text-sm font-medium text-foreground"
                         >
-                            Employee workbook
+                            Archivo Excel de empleados
                         </label>
                         <input
                             id="employee-file"
@@ -199,8 +200,7 @@ function submit(): void {
                             id="file-help"
                             class="text-sm leading-5 text-muted-foreground"
                         >
-                            XLSX only; maximum file size 10 MB and 5,000
-                            employee rows.
+                            Solo XLSX, hasta 10 MB y 5.000 filas de empleados.
                         </p>
                         <p
                             v-if="form.errors.file"
@@ -230,8 +230,8 @@ function submit(): void {
                             />
                             <span>{{
                                 form.processing
-                                    ? 'Importing…'
-                                    : 'Import employees'
+                                    ? 'Importando…'
+                                    : 'Importar empleados'
                             }}</span>
                         </Button>
                         <p
@@ -239,7 +239,8 @@ function submit(): void {
                             role="status"
                             class="text-sm text-muted-foreground"
                         >
-                            Add an active company before importing employees.
+                            Agregue una empresa activa antes de importar
+                            empleados.
                         </p>
                     </div>
                 </form>
@@ -251,11 +252,10 @@ function submit(): void {
                 <h2
                     class="text-lg font-semibold tracking-tight text-foreground"
                 >
-                    Workbook checklist
+                    Requisitos del archivo
                 </h2>
                 <p class="mt-2 text-sm leading-6 text-muted-foreground">
-                    Check these details before uploading to prevent avoidable
-                    import errors.
+                    Revise estos puntos antes de cargar el archivo.
                 </p>
 
                 <ul class="mt-5 space-y-4 text-sm leading-6 text-foreground">
@@ -263,20 +263,21 @@ function submit(): void {
                         <span
                             class="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
                         />
-                        Use the first worksheet and keep the template headers.
+                        Use la primera hoja y conserve los encabezados de la
+                        plantilla.
                     </li>
                     <li class="flex gap-3">
                         <span
                             class="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
                         />
-                        Enter dates as YYYY-MM-DD.
+                        Ingrese las fechas con el formato AAAA-MM-DD.
                     </li>
                     <li class="flex gap-3">
                         <span
                             class="mt-2 size-1.5 shrink-0 rounded-full bg-primary"
                         />
-                        Store employee codes and identity documents as text to
-                        preserve leading zeros.
+                        Guarde los códigos y documentos como texto para
+                        conservar los ceros iniciales.
                     </li>
                 </ul>
 
@@ -289,8 +290,8 @@ function submit(): void {
                         :stroke-width="1.75"
                     />
                     <p class="text-sm leading-5">
-                        The import is all-or-nothing, and duplicate employee
-                        codes are rejected.
+                        La carga se rechaza por completo si hay errores o
+                        códigos duplicados.
                     </p>
                 </div>
             </aside>

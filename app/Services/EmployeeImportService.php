@@ -67,7 +67,7 @@ class EmployeeImportService
     public function import(UploadedFile $file, int $companyId, User $actor): int
     {
         $rows = $this->readWorkbook($file);
-        $this->assertUniqueEmployeeCodes($rows, $companyId);
+        $this->assertUniqueEmployeeCodes($rows);
 
         $storagePath = null;
 
@@ -155,7 +155,7 @@ class EmployeeImportService
 
             if ($this->isUniqueConstraintViolation($exception)) {
                 throw ValidationException::withMessages([
-                    'file' => 'One or more employee codes already exist for this company. No employees were imported.',
+                    'file' => 'Uno o más códigos de empleado ya están registrados. No se importó ningún empleado.',
                 ]);
             }
 
@@ -202,7 +202,7 @@ class EmployeeImportService
 
                     if (count($rows) >= self::MAX_ROWS) {
                         throw ValidationException::withMessages([
-                            'file' => 'The workbook exceeds the maximum of '.self::MAX_ROWS.' employee rows.',
+                            'file' => 'El archivo supera el máximo de '.self::MAX_ROWS.' filas de empleados.',
                         ]);
                     }
 
@@ -225,11 +225,11 @@ class EmployeeImportService
             }
 
             if ($headers === null) {
-                throw ValidationException::withMessages(['file' => 'The workbook is empty. Add a header row and employee data.']);
+                throw ValidationException::withMessages(['file' => 'El archivo está vacío. Agregue los encabezados y los datos de los empleados.']);
             }
 
             if ($rows === []) {
-                throw ValidationException::withMessages(['file' => 'The workbook does not contain any employee rows.']);
+                throw ValidationException::withMessages(['file' => 'El archivo no contiene filas de empleados.']);
             }
 
             return $rows;
@@ -237,7 +237,7 @@ class EmployeeImportService
             throw $exception;
         } catch (Throwable $exception) {
             throw ValidationException::withMessages([
-                'file' => 'The workbook could not be read. Make sure it is a valid XLSX file based on the template.',
+                'file' => 'No se pudo leer el archivo. Use un XLSX válido basado en la plantilla.',
             ]);
         } finally {
             if ($isOpen) {
@@ -251,36 +251,35 @@ class EmployeeImportService
     {
         $headers = array_filter($headers, fn ($header) => $header !== null);
         if (count($headers) !== count(array_unique($headers))) {
-            throw ValidationException::withMessages(['file' => 'The workbook contains duplicate column headers.']);
+            throw ValidationException::withMessages(['file' => 'El archivo contiene encabezados duplicados.']);
         }
 
         $missing = array_diff(self::REQUIRED_COLUMNS, $headers);
         if ($missing !== []) {
             throw ValidationException::withMessages([
-                'file' => 'The workbook is missing required columns: '.implode(', ', $missing).'. Download the template and try again.',
+                'file' => 'Faltan columnas obligatorias: '.implode(', ', $missing).'. Descargue la plantilla de empleados y vuelva a intentarlo. Si el archivo es de nómina, use Planillas mensuales.',
             ]);
         }
     }
 
     /** @param list<array{row_number: int, data: array<string, mixed>}> $rows */
-    private function assertUniqueEmployeeCodes(array $rows, int $companyId): void
+    private function assertUniqueEmployeeCodes(array $rows): void
     {
         $codes = array_column(array_column($rows, 'data'), 'employee_code');
         if (count($codes) !== count(array_unique($codes))) {
             throw ValidationException::withMessages([
-                'file' => 'The workbook contains duplicate employee codes. No employees were imported.',
+                'file' => 'El archivo contiene códigos de empleado duplicados. No se importó ningún empleado.',
             ]);
         }
 
         $existingCodes = DB::table('employees')
-            ->where('company_id', $companyId)
             ->whereIn('employee_code', $codes)
             ->pluck('employee_code')
             ->all();
 
         if ($existingCodes !== []) {
             throw ValidationException::withMessages([
-                'file' => 'One or more employee codes already exist for this company. No employees were imported.',
+                'file' => 'Uno o más códigos de empleado ya están registrados. No se importó ningún empleado.',
             ]);
         }
     }
@@ -326,13 +325,18 @@ class EmployeeImportService
     {
         $detail = implode('; ', array_slice($errors, 0, 5));
         throw ValidationException::withMessages([
-            'file' => "The employee data in row {$rowNumber} is invalid: {$detail}",
+            'file' => "Los datos de empleado en la fila {$rowNumber} no son válidos: {$detail}",
         ]);
     }
 
     private function isUniqueConstraintViolation(QueryException $exception): bool
     {
-        return str_contains(strtolower($exception->getMessage()), 'employees_company_id_employee_code_unique');
+        $message = strtolower($exception->getMessage());
+
+        return $exception->getCode() === '23505'
+            && (str_contains($message, 'employees_employee_code_unique')
+                || str_contains($message, 'employees_admin_code_unique')
+                || str_contains($message, 'employees_company_id_employee_code_unique'));
     }
 
     private function safeOriginalFilename(UploadedFile $file): string

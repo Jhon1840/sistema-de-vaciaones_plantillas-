@@ -11,6 +11,7 @@
 /resources/js/routes
 /resources/js/wayfinder
 /vendor
+/resources/excel/*.xlsx
 .DS_Store
 .env
 .env.backup
@@ -43,3 +44,4 @@ yarn-error.log
 /boost.json
 /opencode.json
 /opencode.jsonc
+/podman-desktop-*-setup-*.exe

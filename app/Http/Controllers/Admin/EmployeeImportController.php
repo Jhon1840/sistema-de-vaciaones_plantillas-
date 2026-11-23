@@ -5,10 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\EmployeeImportService;
+use App\Services\OperatingCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 use OpenSpout\Common\Entity\Row;
@@ -18,31 +17,23 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class EmployeeImportController extends Controller
 {
-    public function index(): InertiaResponse
+    public function index(OperatingCompany $operatingCompany): InertiaResponse
     {
-        return Inertia::render('admin/EmployeesImport', [
-            'companies' => DB::table('companies')
-                ->where('active', true)
-                ->orderBy('legal_name')
-                ->get(['id', 'legal_name']),
-        ]);
+        $operatingCompany->id();
+        return Inertia::render('admin/EmployeesImport');
     }
 
-    public function store(Request $request, EmployeeImportService $importer): RedirectResponse
+    public function store(Request $request, EmployeeImportService $importer, OperatingCompany $operatingCompany): RedirectResponse
     {
-        $validated = $request->validate([
-            'company_id' => [
-                'required',
-                'integer',
-                Rule::exists('companies', 'id')->where(fn ($query) => $query->where('active', true)),
-            ],
+        $request->validate([
+            'company_id' => ['prohibited'],
             'file' => ['required', 'file', 'mimes:xlsx', 'max:10240'],
         ]);
 
         $actor = $request->user();
         abort_unless($actor instanceof User, 403);
 
-        $count = $importer->import($request->file('file'), (int) $validated['company_id'], $actor);
+        $count = $importer->import($request->file('file'), $operatingCompany->id(), $actor);
 
         return to_route('admin.employees.import')->with('success', "Cantidad de empleados importados: {$count}.");
     }

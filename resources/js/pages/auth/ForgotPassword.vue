@@ -27,12 +27,15 @@ defineProps<{
 
     <div
         v-if="status"
-        class="mb-4 rounded-md bg-success px-3 py-2 text-center text-sm font-medium text-success-foreground"
+        role="status"
+        class="mb-4 rounded-xl border border-success/30 bg-success/30 px-4 py-3 text-center text-sm font-medium text-success-foreground"
     >
         {{ status }}
     </div>
 
-    <div class="space-y-6">
+    <div
+        class="space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
+    >
         <Form v-bind="email.form()" v-slot="{ errors, processing }">
             <div class="grid gap-2">
                 <Label for="email">Correo electrónico</Label>

@@ -1,0 +1,107 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<mxfile host="app.diagrams.net" modified="2026-11-23T19:00:00.000Z" agent="UML Deployment Generator" version="26.0.0" type="device" pages="1">
+  <diagram id="alertas-deployment-uml-2026" name="Despliegue UML - warze.site">
+    <mxGraphModel dx="2100" dy="1250" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2100" pageHeight="1250" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="title" value="DESPLIEGUE UML 2.5.1  |  ALERTAS CIUDADANAS" style="shape=rectangle;strokeColor=none;fillColor=none;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#10243A;fontSize=27;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="75" y="39" width="1820" height="49" as="geometry"/>
+        </mxCell>
+        <mxCell id="subtitle" value="Vista lógica de despliegue del repositorio (rama &lt;b&gt;develop&lt;/b&gt;)  ·  Dominio: &lt;b&gt;warze.site&lt;/b&gt;  ·  23 nov 2026" style="shape=rectangle;strokeColor=none;fillColor=none;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#536679;fontSize=16;" vertex="1" parent="1">
+          <mxGeometry x="75" y="91" width="1895" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="label_clients" value="&lt;b&gt;NODOS CLIENTE&lt;/b&gt;" style="shape=rectangle;strokeColor=none;fillColor=none;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;fontFamily=Arial;fontColor=#536679;fontSize=16;fontColor=#526579;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="75" y="206" width="400" height="34" as="geometry"/>
+        </mxCell>
+        <mxCell id="browser" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«device»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Equipo del operador&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Navegador web · navegador de escritorio&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=16;spacingLeft=18;fontSize=18;fontFamily=Arial;fontColor=#14263A;strokeWidth=2;strokeColor=#60758B;fillColor=#EDF3F8;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="75" y="275" width="390" height="155" as="geometry"/>
+        </mxCell>
+        <mxCell id="browser_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Cliente HTML / CSS / JS&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Panel Tabler servido por Laravel&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="browser">
+          <mxGeometry x="24" y="86" width="336" height="49" as="geometry"/>
+        </mxCell>
+        <mxCell id="phone" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«device»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Dispositivo Android&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Aplicación móvil Flutter&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=16;spacingLeft=18;fontSize=18;fontFamily=Arial;fontColor=#14263A;strokeWidth=2;strokeColor=#60758B;fillColor=#EDF3F8;container=1;collapsible=0;" vertex="1" parent="1">
+          <mxGeometry x="75" y="587" width="390" height="165" as="geometry"/>
+        </mxCell>
+        <mxCell id="phone_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;APK de Alertas Ciudadanas&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;API_BASE_URL=https://warze.site/api&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="phone">
+          <mxGeometry x="24" y="85" width="336" height="58" as="geometry"/>
+        </mxCell>
+        <mxCell id="vps" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«device»&lt;/span&gt;&lt;br&gt;&lt;b&gt;VPS  |  hal-server-885255&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;IP pública 129.121.166.240  ·  Producción&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=20;spacingLeft=18;spacingRight=20;fontSize=19;fontFamily=Arial;fontColor=#14263A;strokeWidth=2;strokeColor=#475569;fillColor=#F4F7FB;container=1;collapsible=0;recursiveResize=0;rounded=0;" vertex="1" parent="1">
+          <mxGeometry x="568" y="172" width="1425" height="890" as="geometry"/>
+        </mxCell>
+        <mxCell id="os" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«executionEnvironment»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Ubuntu Server 24.04 LTS&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Sistema operativo anfitrión&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=14;spacingLeft=20;fontSize=17;fontFamily=Arial;fontColor=#1B334F;strokeWidth=1.8;strokeColor=#64839C;fillColor=#FFFFFF;container=1;collapsible=0;" vertex="1" parent="vps">
+          <mxGeometry x="59" y="104" width="1303" height="743" as="geometry"/>
+        </mxCell>
+        <mxCell id="nginx" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«executionEnvironment»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Nginx&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Proxy inverso · terminación TLS (Certbot / Let’s Encrypt)&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=10;spacingLeft=20;fontSize=17;fontFamily=Arial;fontColor=#1A4B3F;strokeWidth=1.8;strokeColor=#3B8C75;fillColor=#E7F4EF;container=1;collapsible=0;" vertex="1" parent="os">
+          <mxGeometry x="77" y="70" width="1134" height="145" as="geometry"/>
+        </mxCell>
+        <mxCell id="nginx_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Configuración virtual host: warze.site&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;/etc/nginx/sites-available/warze.site&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="nginx">
+          <mxGeometry x="81" y="79" width="970" height="46" as="geometry"/>
+        </mxCell>
+        <mxCell id="docker" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«executionEnvironment»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Docker Engine + Docker Compose v2&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Servicios: app y db · red privada del proyecto&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=8;spacingLeft=20;fontSize=17;fontFamily=Arial;fontColor=#183E62;strokeWidth=1.8;strokeColor=#39769C;fillColor=#EDF7FC;container=1;collapsible=0;" vertex="1" parent="os">
+          <mxGeometry x="77" y="296" width="1134" height="402" as="geometry"/>
+        </mxCell>
+        <mxCell id="app" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«executionEnvironment»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Contenedor «app»&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Apache + PHP 8.5  ·  Puerto interno 80&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=12;spacingLeft=15;fontSize=17;fontFamily=Arial;fontColor=#183E62;strokeWidth=1.8;strokeColor=#3177B9;fillColor=#FFFFFF;container=1;collapsible=0;" vertex="1" parent="docker">
+          <mxGeometry x="66" y="73" width="572" height="222" as="geometry"/>
+        </mxCell>
+        <mxCell id="app_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Imagen Laravel: alertas-ciudadanas-app:1.0.0&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Laravel 13 · API REST /api · sesiones /panel&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="app">
+          <mxGeometry x="37" y="70" width="498" height="78" as="geometry"/>
+        </mxCell>
+        <mxCell id="tabler_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Recursos Vite/Tabler en public/build&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Vistas Blade del panel /panel&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="app">
+          <mxGeometry x="37" y="158" width="498" height="48" as="geometry"/>
+        </mxCell>
+        <mxCell id="db" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«executionEnvironment»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Contenedor «db»&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;PostgreSQL 17 + PostGIS 3&lt;/span&gt;&lt;/div&gt;" style="shape=mxgraph.uml.node;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacingTop=12;spacingLeft=15;fontSize=17;fontFamily=Arial;fontColor=#4C3C69;strokeWidth=1.8;strokeColor=#78609C;fillColor=#FFFFFF;container=1;collapsible=0;" vertex="1" parent="docker">
+          <mxGeometry x="772" y="73" width="312" height="222" as="geometry"/>
+        </mxCell>
+        <mxCell id="db_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Imagen PostgreSQL + PostGIS&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;Esquema creado por migraciones&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=15;spacingRight=12;fontSize=15;fontFamily=Arial;fontColor=#263648;strokeWidth=1.2;strokeColor=#99AABC;fillColor=#FFFFFF;rounded=0;" vertex="1" parent="db">
+          <mxGeometry x="29" y="73" width="253" height="88" as="geometry"/>
+        </mxCell>
+        <mxCell id="up_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Volumen Docker: uploads&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;/var/www/html/storage/app/public&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=13;fontSize=15;fontFamily=Arial;fontColor=#344154;strokeWidth=1.3;strokeColor=#7F9CB3;fillColor=#F4F8FC;rounded=0;" vertex="1" parent="docker">
+          <mxGeometry x="86" y="332" width="530" height="49" as="geometry"/>
+        </mxCell>
+        <mxCell id="pg_art" value="&lt;div style=&quot;line-height:1.2&quot;&gt;&lt;span style=&quot;font-size:13px;color:#526479&quot;&gt;«artifact»&lt;/span&gt;&lt;br&gt;&lt;b&gt;Volumen: postgres-data&lt;/b&gt;&lt;br&gt;&lt;span style=&quot;font-size:13px;color:#536579&quot;&gt;/var/lib/postgresql/data&lt;/span&gt;&lt;/div&gt;" style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=13;fontSize=15;fontFamily=Arial;fontColor=#344154;strokeWidth=1.3;strokeColor=#7F9CB3;fillColor=#F4F8FC;rounded=0;" vertex="1" parent="docker">
+          <mxGeometry x="774" y="332" width="305" height="49" as="geometry"/>
+        </mxCell>
+        <mxCell id="external_note" value="&lt;b&gt;Alcance del diagrama&lt;/b&gt;&lt;br&gt;&lt;br&gt;Se representa el despliegue base del Compose de producción. No se presupone que Reverb, los workers ni el scheduler estén iniciados. Firebase FCM y Mapbox requieren configuración adicional." style="shape=note;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=15;fontSize=15;fontFamily=Arial;fontColor=#554419;strokeWidth=1.2;strokeColor=#D5B773;fillColor=#FFF8E5;" vertex="1" parent="1">
+          <mxGeometry x="75" y="832" width="390" height="205" as="geometry"/>
+        </mxCell>
+        <mxCell id="client_web_path" value="HTTPS / TCP 443" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#3E556C;strokeWidth=2;endArrow=none;startArrow=none;labelBackgroundColor=#FFFFFF;fontFamily=Arial;fontColor=#334155;fontSize=15;exitX=1;exitY=0.42;entryX=0;entryY=0.35;" edge="1" parent="1" source="browser" target="nginx">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="525" y="344"/>
+              <mxPoint x="525" y="397"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="client_android_path" value="HTTPS REST /api · 443" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#3E556C;strokeWidth=2;endArrow=none;startArrow=none;labelBackgroundColor=#FFFFFF;fontFamily=Arial;fontColor=#334155;fontSize=15;exitX=1;exitY=0.48;entryX=0;entryY=0.79;" edge="1" parent="1" source="phone" target="nginx">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="531" y="667"/>
+              <mxPoint x="531" y="456"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="nginx_app_path" value="HTTP · 127.0.0.1:8080 → 80" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#3E556C;strokeWidth=2;endArrow=none;startArrow=none;labelBackgroundColor=#FFFFFF;fontFamily=Arial;fontColor=#334155;fontSize=15;exitX=0.42;exitY=1;entryX=0.42;entryY=0;" edge="1" parent="1" source="nginx" target="app">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1180" y="525"/>
+              <mxPoint x="1010" y="525"/>
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="app_database_path" value="SQL / TCP 5432" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#3E556C;strokeWidth=2;endArrow=none;startArrow=none;labelBackgroundColor=#FFFFFF;fontFamily=Arial;fontColor=#334155;fontSize=15;exitX=1;exitY=0.54;entryX=0;entryY=0.54;" edge="1" parent="1" source="app" target="db">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="app_mount_dep" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;dashPattern=6 4;strokeColor=#75869C;strokeWidth=1.5;startArrow=none;endArrow=open;endFill=0;labelBackgroundColor=#F3F8FB;fontFamily=Arial;fontColor=#64748B;fontSize=13;exitX=0.12;exitY=1;entryX=0.24;entryY=0;" edge="1" parent="1" source="app_art" target="up_art">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="db_mount_dep" value="«use»" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;dashed=1;dashPattern=6 4;strokeColor=#75869C;strokeWidth=1.5;startArrow=none;endArrow=open;endFill=0;labelBackgroundColor=#F3F8FB;fontFamily=Arial;fontColor=#64748B;fontSize=13;exitX=0.52;exitY=1;entryX=0.52;entryY=0;" edge="1" parent="1" source="db_art" target="pg_art">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="footer" value="&lt;b&gt;NOTAS / LEYENDA UML&lt;/b&gt;&lt;br&gt;• &lt;b&gt;«device»&lt;/b&gt;: recurso de cómputo; &lt;b&gt;«executionEnvironment»&lt;/b&gt;: software que ejecuta artefactos; &lt;b&gt;«artifact»&lt;/b&gt;: elemento físico desplegado; &lt;b&gt;línea continua&lt;/b&gt;: camino de comunicación; &lt;b&gt;dependencia discontinua «use»&lt;/b&gt;: utilización del volumen. &lt;br&gt;• El anidamiento representa despliegue sobre el nodo anfitrión. Los puertos 8080 y 5432 no requieren exposición pública. Los valores de dominio/host corresponden al escenario documentado, no a una auditoría de estado en vivo." style="shape=rectangle;whiteSpace=wrap;html=1;align=left;verticalAlign=top;spacing=16;fontSize=15;fontFamily=Arial;fontColor=#485568;strokeWidth=1;strokeColor=#CBD5E1;fillColor=#F8FAFC;rounded=1;arcSize=7;" vertex="1" parent="1">
+          <mxGeometry x="75" y="1099" width="1918" height="113" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

@@ -10,6 +10,10 @@ final class AdminAccess
 {
     public const ADMIN = 'system-admin';
 
+    public const TALENT_HUMAN = 'talent-human';
+
+    public const TALENT_PERMISSIONS = ['employees.view', 'leave.view', 'leave.create', 'leave.decide'];
+
     public const LABELS = [
         'employees.view' => 'Consultar empleados',
         'employees.create' => 'Crear empleados',
@@ -20,6 +24,9 @@ final class AdminAccess
         'employees.audit' => 'Consultar historial de cambios',
         'vacations.view' => 'Consultar vacaciones',
         'vacations.adjust' => 'Ajustar vacaciones',
+        'leave.view' => 'Consultar solicitudes de licencias',
+        'leave.create' => 'Registrar solicitudes de licencias',
+        'leave.decide' => 'Resolver solicitudes de licencias',
         'employees.import' => 'Importar empleados',
         'payroll.view' => 'Consultar planillas',
         'payroll.import' => 'Cargar planillas',

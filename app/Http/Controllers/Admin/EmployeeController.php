@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\AdminAudit;
+use App\Services\OperatingCompany;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -25,17 +26,35 @@ final class EmployeeController extends Controller
 
     private const FULL_NAME = "coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name))";
 
-    public function index(Request $request): Response
+    private const SORT_COLUMNS = [
+        'code' => 'e.employee_code',
+        'name' => self::FULL_NAME,
+        'branch' => 'b.name',
+        'position' => 'j.name',
+        'status' => "case when e.archived_at is not null then 'ARCHIVED' else e.status end",
+    ];
+
+    private const PAGE_SIZES = [10, 20, 50, 100];
+
+    public function index(Request $request, OperatingCompany $operatingCompany): Response|RedirectResponse
     {
+        $companyId = $operatingCompany->id();
         $filter = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
             'branch' => ['nullable', 'integer'],
             'state' => ['nullable', Rule::in(['current', 'archived', 'all', 'ACTIVE', 'INACTIVE'])],
+            'sort' => ['nullable', Rule::in(array_keys(self::SORT_COLUMNS))],
+            'direction' => ['nullable', Rule::in(['asc', 'desc'])],
+            'per_page' => ['nullable', 'integer', Rule::in(self::PAGE_SIZES)],
         ]);
         $state = $filter['state'] ?? 'current';
+        $sort = $filter['sort'] ?? 'code';
+        $direction = $filter['direction'] ?? 'asc';
+        $perPage = (int) ($filter['per_page'] ?? 20);
         $query = DB::table('employees as e')->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
             ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
-            ->leftJoin('positions as j', 'j.id', '=', 'p.position_id');
+            ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')
+            ->where('e.company_id', $companyId);
         if ($state === 'archived') {
             $query->whereNotNull('e.archived_at');
         } elseif ($state !== 'all') {
@@ -52,19 +71,25 @@ final class EmployeeController extends Controller
             $query->where(fn ($search) => $search->whereRaw('lower(e.employee_code) like ?', [$needle])
                 ->orWhereRaw('lower('.self::FULL_NAME.') like ?', [$needle]));
         }
-        $employees = $query->orderBy('e.employee_code')->orderBy('e.id')
+        $employees = $query->orderBy(DB::raw(self::SORT_COLUMNS[$sort]), $direction)->orderBy('e.id')
             ->select(['e.id', 'e.employee_code', 'e.status', 'e.archived_at', 'b.name as branch', 'j.name as position'])
-            ->selectRaw(self::FULL_NAME.' as full_name')->paginate(20)->withQueryString();
+            ->selectRaw(self::FULL_NAME.' as full_name')->paginate($perPage)->onEachSide(1)->withQueryString();
+
+        if ($employees->currentPage() > $employees->lastPage()) {
+            return redirect()->to($employees->url($employees->lastPage()));
+        }
 
         return Inertia::render('admin/Employees', [
-            'employees' => $employees, 'filters' => [...$filter, 'state' => $state],
-            'branches' => DB::table('branches')->orderBy('name')->get(['id', 'name']),
+            'employees' => $employees,
+            'filters' => [...$filter, 'state' => $state, 'sort' => $sort, 'direction' => $direction],
+            'pageSizes' => self::PAGE_SIZES,
+            'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
-    public function show(int $employee): Response
+    public function show(int $employee, OperatingCompany $operatingCompany): Response
     {
-        $entry = $this->find($employee);
+        $entry = $this->find($employee, companyId: $operatingCompany->id());
         $viewSensitive = Gate::allows('employees.sensitive.view');
         $viewVacation = Gate::allows('vacations.view');
         $history = null;
@@ -100,29 +125,30 @@ final class EmployeeController extends Controller
         ]);
     }
 
-    public function form(?int $employee = null): Response
+    public function form(OperatingCompany $operatingCompany, ?int $employee = null): Response
     {
-        $entry = $employee === null ? null : $this->find($employee);
+        $companyId = $operatingCompany->id();
+        $entry = $employee === null ? null : $this->find($employee, companyId: $companyId);
         abort_if($entry?->archived_at !== null, 404);
 
         return Inertia::render('admin/EmployeeForm', [
             'employee' => $entry === null ? null : [...$this->visible($this->snapshot($entry), Gate::allows('employees.sensitive.view')), 'id' => $employee],
-            'companies' => DB::table('companies')->orderBy('legal_name')->get(['id', 'legal_name', 'active']),
-            'branches' => DB::table('branches')->orderBy('name')->get(['id', 'name', 'company_id']),
-            'positions' => DB::table('positions')->orderBy('name')->get(['id', 'name', 'company_id']),
+            'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
+            'positions' => DB::table('positions')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
-    public function save(Request $request, AdminAudit $audit, ?int $employee = null): RedirectResponse
+    public function save(Request $request, AdminAudit $audit, OperatingCompany $operatingCompany, ?int $employee = null): RedirectResponse
     {
         $creating = $employee === null;
-        $id = DB::transaction(function () use ($request, $audit, $employee, $creating): int {
-            $entry = $creating ? null : $this->find($employee, lock: true);
+        $companyId = $operatingCompany->id();
+        $id = DB::transaction(function () use ($request, $audit, $employee, $creating, $companyId): int {
+            $entry = $creating ? null : $this->find($employee, companyId: $companyId, lock: true);
             abort_if($entry?->archived_at !== null, 404);
-            $company = $entry?->company_id ?? $request->input('company_id');
+            $company = $companyId;
             $rules = [
                 'employee_code' => $creating ? ['required', 'string', 'max:40', 'regex:/\A[A-Za-z0-9_-]+\z/', Rule::unique('employees')] : ['prohibited'],
-                'company_id' => $creating ? ['required', 'integer', Rule::exists('companies', 'id')->where('active', true)] : ['prohibited'],
+                'company_id' => ['prohibited'],
                 'full_name' => ['required', 'string', 'max:200', 'regex:/\S+\s+\S/u'],
                 'status' => ['required', Rule::in(['ACTIVE', 'INACTIVE', $entry?->status ?? 'ACTIVE'])],
                 'sex' => ['sometimes', 'nullable', 'string', 'max:10'],
@@ -163,13 +189,14 @@ final class EmployeeController extends Controller
             }
             $basic['updated_at'] = now('UTC');
             if ($creating) {
+                $basic['company_id'] = $companyId;
                 $employee = DB::table('employees')->insertGetId([...$basic, 'document_type' => 'CI', 'created_at' => $basic['updated_at']]);
             } else {
                 DB::table('employees')->where('id', $employee)->update($basic);
             }
             DB::table('employee_profiles')->updateOrInsert(['employee_id' => $employee], Arr::only($data, self::PROFILE));
             $before = $entry === null ? null : $this->snapshot($entry);
-            $after = $this->snapshot($this->find($employee));
+            $after = $this->snapshot($this->find($employee, companyId: $companyId));
             if ($before !== null) {
                 $keys = array_filter(array_keys($after), fn ($key) => $before[$key] !== $after[$key]);
                 $before = Arr::only($before, $keys);
@@ -183,10 +210,11 @@ final class EmployeeController extends Controller
         return $this->backToEmployee($id, 'Ficha guardada.');
     }
 
-    public function archive(Request $request, int $employee, AdminAudit $audit): RedirectResponse
+    public function archive(Request $request, int $employee, AdminAudit $audit, OperatingCompany $operatingCompany): RedirectResponse
     {
-        DB::transaction(function () use ($request, $employee, $audit): void {
-            $entry = $this->find($employee, lock: true);
+        $companyId = $operatingCompany->id();
+        DB::transaction(function () use ($request, $employee, $audit, $companyId): void {
+            $entry = $this->find($employee, companyId: $companyId, lock: true);
             if ($entry->archived_at === null) {
                 $at = now('UTC')->toDateTimeString();
                 DB::table('employees')->where('id', $employee)->update(['archived_at' => $at, 'updated_at' => $at]);
@@ -199,14 +227,15 @@ final class EmployeeController extends Controller
             : to_route('dashboard')->with('success', 'Ficha archivada.');
     }
 
-    public function adjust(Request $request, int $employee, AdminAudit $audit): RedirectResponse
+    public function adjust(Request $request, int $employee, AdminAudit $audit, OperatingCompany $operatingCompany): RedirectResponse
     {
+        $companyId = $operatingCompany->id();
         $data = $request->validate([
             'balance' => ['required', 'numeric', 'decimal:0,2', 'between:-99999999.99,99999999.99'],
             'reason' => ['required', 'string', 'max:500'],
         ]);
-        DB::transaction(function () use ($request, $employee, $audit, $data): void {
-            abort_if($this->find($employee, lock: true)->archived_at !== null, 404);
+        DB::transaction(function () use ($request, $employee, $audit, $data, $companyId): void {
+            abort_if($this->find($employee, companyId: $companyId, lock: true)->archived_at !== null, 404);
             $before = $this->balance($employee);
             $after = number_format((float) $data['balance'], 2, '.', '');
             if ($before === $after) {
@@ -229,13 +258,13 @@ final class EmployeeController extends Controller
         return $this->backToEmployee($employee, 'Saldo actualizado.');
     }
 
-    private function find(int $employee, bool $lock = false): object
+    private function find(int $employee, int $companyId, bool $lock = false): object
     {
-        if ($lock && ! DB::table('employees')->where('id', $employee)->lockForUpdate()->first(['id'])) {
+        if ($lock && ! DB::table('employees')->where('id', $employee)->where('company_id', $companyId)->lockForUpdate()->first(['id'])) {
             abort(404);
         }
         $entry = DB::table('employees as e')->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
-            ->where('e.id', $employee)->select('e.*', 'p.branch_id', 'p.position_id', 'p.sex', 'p.phone', 'p.email', 'p.address', 'p.reported_salary')
+            ->where('e.id', $employee)->where('e.company_id', $companyId)->select('e.*', 'p.branch_id', 'p.position_id', 'p.sex', 'p.phone', 'p.email', 'p.address', 'p.reported_salary')
             ->selectRaw(self::FULL_NAME.' as full_name')->first();
         abort_unless($entry, 404);
 

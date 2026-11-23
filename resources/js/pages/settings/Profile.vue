@@ -45,7 +45,7 @@ const user = computed(() => page.props.auth.user);
 
         <Form
             v-bind="ProfileController.update.form()"
-            class="space-y-6"
+            class="space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
             v-slot="{ errors, processing }"
         >
             <div class="grid gap-2">

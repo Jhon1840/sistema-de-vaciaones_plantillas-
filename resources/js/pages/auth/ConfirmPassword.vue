@@ -34,7 +34,7 @@ defineOptions({
         }"
         label="Confirmar con clave de acceso"
         loading-label="Confirmando…"
-        separator="Or confirm with password"
+        separator="O confirme con contraseña"
     />
     <!-- @end-chisel-passkeys -->
 
@@ -43,7 +43,9 @@ defineOptions({
         reset-on-success
         v-slot="{ errors, processing }"
     >
-        <div class="space-y-6">
+        <div
+            class="space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
+        >
             <div class="grid gap-2">
                 <Label htmlFor="password">Contraseña</Label>
                 <PasswordInput

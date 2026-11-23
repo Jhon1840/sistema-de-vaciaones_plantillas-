@@ -11,6 +11,55 @@ class EmployeeAdministrationTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_foreign_employee_direct_routes_preserve_stored_data(): void
+    {
+        config(['workforce.company_code' => 'LATCO']);
+        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Operating company']);
+        $foreign = DB::table('companies')->insertGetId(['code' => 'OTHER', 'legal_name' => 'Other company']);
+        $id = DB::table('employees')->insertGetId([
+            'company_id' => $foreign, 'employee_code' => 'FOREIGN', 'document_type' => 'CI',
+            'first_name' => 'Other', 'first_surname' => 'Employee', 'status' => 'ACTIVE',
+        ]);
+        $this->actingAs($this->administrativeUser())->withoutVite();
+        $before = DB::table('employees')->orderBy('id')->get()->toJson();
+
+        $this->get("/admin/employees/{$id}")->assertNotFound();
+        $this->get("/admin/employees/{$id}/edit")->assertNotFound();
+        $this->put("/admin/employees/{$id}", ['full_name' => 'Changed Name', 'status' => 'ACTIVE'])->assertNotFound();
+        $this->delete("/admin/employees/{$id}")->assertNotFound();
+        $this->post("/admin/employees/{$id}/vacations", ['balance' => '5', 'reason' => 'Correction'])->assertNotFound();
+
+        $this->assertSame($before, DB::table('employees')->orderBy('id')->get()->toJson());
+        $this->assertDatabaseCount('employee_profiles', 0);
+        $this->assertDatabaseCount('vacation_ledger', 0);
+        $this->assertDatabaseCount('audit_logs', 0);
+    }
+
+    public function test_employee_create_uses_operating_company_and_rejects_company_override(): void
+    {
+        $user = $this->administrativeUser();
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Operating company']);
+        $otherCompany = DB::table('companies')->insertGetId(['code' => 'OTHER', 'legal_name' => 'Other company']);
+        config(['workforce.company_code' => 'LATCO']);
+
+        $this->actingAs($user)->post('/admin/employees', [
+            'company_id' => $otherCompany,
+            'employee_code' => 'LATCO-1',
+            'full_name' => 'REYES TORRES ANA',
+            'status' => 'ACTIVE',
+        ])->assertSessionHasErrors('company_id');
+
+        $this->assertDatabaseMissing('employees', ['employee_code' => 'LATCO-1']);
+
+        $this->post('/admin/employees', [
+            'employee_code' => 'LATCO-1',
+            'full_name' => 'REYES TORRES ANA',
+            'status' => 'ACTIVE',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('employees', ['employee_code' => 'LATCO-1', 'company_id' => $company]);
+    }
+
     public function test_employee_mutations_keep_audited_history_and_reserve_the_code(): void
     {
         $user = User::factory()->create(['active' => true]);
@@ -18,9 +67,10 @@ class EmployeeAdministrationTest extends TestCase
             'role_id' => DB::table('roles')->where('key', 'system-admin')->value('id'),
             'user_id' => $user->id,
         ]);
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         $this->actingAs($user)->post('/admin/employees', [
-            'company_id' => $company, 'employee_code' => '007', 'full_name' => 'REYES TORRES ANA',
+            'employee_code' => '007', 'full_name' => 'REYES TORRES ANA',
             'status' => 'ACTIVE', 'identity_document' => '1111111',
         ])->assertSessionHasNoErrors()->assertRedirect();
 
@@ -56,9 +106,10 @@ class EmployeeAdministrationTest extends TestCase
             DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => $permission]);
         }
         DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $viewer->id]);
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         $this->actingAs($admin)->post('/admin/employees', [
-            'company_id' => $company, 'employee_code' => '007', 'full_name' => 'REYES TORRES ANA',
+            'employee_code' => '007', 'full_name' => 'REYES TORRES ANA',
             'status' => 'ACTIVE', 'identity_document' => 'CONFIDENTIAL',
         ])->assertSessionHasNoErrors();
         $id = DB::table('employees')->where('employee_code', '007')->value('id');
@@ -74,11 +125,12 @@ class EmployeeAdministrationTest extends TestCase
     public function test_employee_mutation_rolls_back_when_audit_insertion_fails(): void
     {
         $actor = $this->administrativeUser();
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         DB::statement("ALTER TABLE audit_logs ADD CONSTRAINT test_fail_employee_audit CHECK (entity_type != 'employee')");
 
         $this->actingAs($actor)->post('/admin/employees', [
-            'company_id' => $company, 'employee_code' => '009', 'full_name' => 'REYES TORRES ANA',
+            'employee_code' => '009', 'full_name' => 'REYES TORRES ANA',
             'status' => 'ACTIVE',
         ])->assertServerError();
         $this->assertDatabaseMissing('employees', ['employee_code' => '009']);

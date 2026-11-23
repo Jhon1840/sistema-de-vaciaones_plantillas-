@@ -34,7 +34,9 @@ const inputEmail = ref(props.email);
         :reset-on-success="['password', 'password_confirmation']"
         v-slot="{ errors, processing }"
     >
-        <div class="grid gap-6">
+        <div
+            class="grid gap-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
+        >
             <div class="grid gap-2">
                 <Label for="email">Correo electrónico</Label>
                 <Input

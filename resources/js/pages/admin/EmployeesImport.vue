@@ -10,18 +10,8 @@ import {
 import { ref } from 'vue';
 import { Button } from '@/components/ui/button';
 
-type Company = {
-    id: number;
-    legal_name: string;
-};
-
-defineProps<{
-    companies: Company[];
-}>();
-
 const page = usePage<{ flash: { success?: string | null } }>();
-const form = useForm<{ company_id: string; file: File | null }>({
-    company_id: '',
+const form = useForm<{ file: File | null }>({
     file: null,
 });
 const fileInput = ref<HTMLInputElement | null>(null);
@@ -48,7 +38,7 @@ function submit(): void {
     <Head title="Importar empleados" />
 
     <main
-        class="mx-auto flex w-full max-w-6xl flex-col gap-7 px-4 py-7 sm:px-6 lg:px-8"
+        class="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-7 sm:px-6 lg:px-8"
     >
         <header
             class="flex flex-col gap-5 border-b border-border pb-6 sm:flex-row sm:items-end sm:justify-between"
@@ -113,8 +103,8 @@ function submit(): void {
                             Cargar archivo Excel
                         </h2>
                         <p class="mt-2 text-sm leading-6 text-muted-foreground">
-                            Seleccione la empresa y luego el archivo XLSX de
-                            empleados.
+                            Cargue el archivo XLSX de empleados de la empresa
+                            operativa.
                         </p>
                     </div>
                 </div>
@@ -134,46 +124,6 @@ function submit(): void {
                 </div>
 
                 <form class="space-y-6" @submit.prevent="submit">
-                    <div class="space-y-2">
-                        <label
-                            for="company_id"
-                            class="text-sm font-medium text-foreground"
-                        >
-                            Empresa
-                        </label>
-                        <select
-                            id="company_id"
-                            v-model="form.company_id"
-                            required
-                            class="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm text-foreground shadow-sm transition-[border-color,box-shadow] duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                            :aria-invalid="Boolean(form.errors.company_id)"
-                            :aria-describedby="
-                                form.errors.company_id
-                                    ? 'company-error'
-                                    : undefined
-                            "
-                        >
-                            <option value="" disabled>
-                                Seleccione una empresa
-                            </option>
-                            <option
-                                v-for="company in companies"
-                                :key="company.id"
-                                :value="String(company.id)"
-                            >
-                                {{ company.legal_name }}
-                            </option>
-                        </select>
-                        <p
-                            v-if="form.errors.company_id"
-                            id="company-error"
-                            class="rounded-lg bg-destructive/5 px-3 py-2 text-sm text-destructive"
-                            role="alert"
-                        >
-                            {{ form.errors.company_id }}
-                        </p>
-                    </div>
-
                     <div class="space-y-2">
                         <label
                             for="employee-file"
@@ -218,9 +168,7 @@ function submit(): void {
                         <Button
                             type="submit"
                             size="lg"
-                            :disabled="
-                                form.processing || companies.length === 0
-                            "
+                            :disabled="form.processing"
                             class="min-h-11 min-w-44"
                         >
                             <LoaderCircle
@@ -234,14 +182,6 @@ function submit(): void {
                                     : 'Importar empleados'
                             }}</span>
                         </Button>
-                        <p
-                            v-if="companies.length === 0"
-                            role="status"
-                            class="text-sm text-muted-foreground"
-                        >
-                            Agregue una empresa activa antes de importar
-                            empleados.
-                        </p>
                     </div>
                 </form>
             </section>

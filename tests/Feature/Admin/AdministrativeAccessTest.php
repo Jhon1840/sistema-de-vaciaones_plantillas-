@@ -24,6 +24,8 @@ class AdministrativeAccessTest extends TestCase
 
     public function test_admin_can_assign_and_revoke_independent_permissions_and_audit_the_changes(): void
     {
+        config(['workforce.company_code' => 'LATCO']);
+        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'LATCO']);
         $admin = $this->administrativeUser();
         $member = User::factory()->create(['active' => true]);
         $this->withoutVite()->actingAs($admin)->post('/admin/access/roles', [

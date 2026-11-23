@@ -41,7 +41,9 @@ defineOptions({
 
     <h1 class="sr-only">Configuración de seguridad</h1>
 
-    <div class="space-y-6">
+    <div
+        class="space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
+    >
         <Heading
             variant="small"
             title="Cambiar contraseña"
@@ -113,6 +115,7 @@ defineOptions({
 
     <!-- @chisel-2fa -->
     <ManageTwoFactor
+        class="mt-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
         :canManageTwoFactor="canManageTwoFactor"
         :requiresConfirmation="requiresConfirmation"
         :twoFactorEnabled="twoFactorEnabled"
@@ -121,6 +124,7 @@ defineOptions({
 
     <!-- @chisel-passkeys -->
     <ManagePasskeys
+        class="mt-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
         :canManagePasskeys="canManagePasskeys"
         :passkeys="passkeys"
     />

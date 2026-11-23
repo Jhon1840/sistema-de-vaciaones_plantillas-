@@ -32,7 +32,8 @@ defineProps<{
 
     <div
         v-if="status"
-        class="mb-4 rounded-md bg-success px-3 py-2 text-center text-sm font-medium text-success-foreground"
+        role="status"
+        class="mb-4 rounded-xl border border-success/30 bg-success/30 px-4 py-3 text-center text-sm font-medium text-success-foreground"
     >
         {{ status }}
     </div>
@@ -45,7 +46,7 @@ defineProps<{
         v-bind="store.form()"
         :reset-on-success="['password']"
         v-slot="{ errors, processing }"
-        class="flex flex-col gap-6"
+        class="flex flex-col gap-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
     >
         <div class="grid gap-6">
             <div class="grid gap-2">

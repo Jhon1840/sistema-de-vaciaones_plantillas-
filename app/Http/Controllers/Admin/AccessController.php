@@ -52,6 +52,7 @@ final class AccessController extends Controller
             if ($role !== null) {
                 $existing = DB::table('roles')->find($role);
                 abort_unless($existing, 404);
+                abort_if($existing->key === AdminAccess::TALENT_HUMAN, 403);
                 $before = ['name' => $existing->name, 'permissions' => DB::table('role_permissions')->where('role_id', $role)->orderBy('permission')->pluck('permission')->all()];
                 DB::table('roles')->where('id', $role)->update(['name' => $data['name']]);
                 DB::table('role_permissions')->where('role_id', $role)->delete();

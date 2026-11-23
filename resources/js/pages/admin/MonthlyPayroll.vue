@@ -9,8 +9,6 @@ import { Label } from '@/components/ui/label';
 type Run = {
     id: number;
     period_id: number;
-    company_id: number;
-    legal_name: string;
     run_version: number;
     status: string;
     period_status: string;
@@ -19,15 +17,17 @@ type Run = {
 };
 
 const props = defineProps<{
-    companies: { id: number; legal_name: string }[];
-    branches: { id: number; company_id: number; name: string }[];
+    branches: { id: number; name: string }[];
     runs: Run[];
 }>();
 
-const page = usePage<{ flash: { success?: string | null }; auth: { permissions: string[] } }>();
-const can = (permission: string) => page.props.auth.permissions.includes(permission);
+const page = usePage<{
+    flash: { success?: string | null };
+    auth: { permissions: string[] };
+}>();
+const can = (permission: string) =>
+    page.props.auth.permissions.includes(permission);
 const form = useForm({
-    company_id: props.companies.length === 1 ? props.companies[0].id : '',
     period: '',
     file: null as File | null,
 });
@@ -110,31 +110,6 @@ function upload(event: SubmitEvent): void {
             @submit.prevent="upload"
         >
             <div class="grid gap-2">
-                <Label for="payroll-company">Empresa</Label>
-                <select
-                    id="payroll-company"
-                    v-model="form.company_id"
-                    required
-                    class="h-10 rounded-md border border-input bg-background px-3 text-sm"
-                >
-                    <option disabled value="">Seleccione la empresa</option>
-                    <option
-                        v-for="company in companies"
-                        :key="company.id"
-                        :value="company.id"
-                    >
-                        {{ company.legal_name }}
-                    </option>
-                </select>
-                <p
-                    v-if="form.errors.company_id"
-                    role="alert"
-                    class="text-sm text-destructive"
-                >
-                    {{ form.errors.company_id }}
-                </p>
-            </div>
-            <div class="grid gap-2">
                 <Label for="payroll-period">Mes de la planilla</Label>
                 <Input
                     id="payroll-period"
@@ -185,21 +160,20 @@ function upload(event: SubmitEvent): void {
             </h2>
             <p
                 v-if="runs.length === 0"
-                class="rounded-xl border bg-card p-5 text-sm text-muted-foreground"
+                class="rounded-xl border border-border bg-card p-5 text-sm text-muted-foreground shadow-surface sm:p-6"
             >
                 Todavía no hay planillas importadas.
             </p>
             <article
                 v-for="run in runs"
                 :key="run.id"
-                class="grid gap-4 rounded-xl border bg-card p-5 shadow-surface sm:grid-cols-[1fr_auto]"
+                class="grid gap-4 rounded-xl border border-border bg-card p-5 shadow-surface sm:grid-cols-[1fr_auto] sm:p-6"
             >
                 <div>
                     <h3 class="font-semibold">
                         {{ monthLabel(run) }} · Versión {{ run.run_version }}
                     </h3>
                     <p class="mt-1 text-sm text-muted-foreground">
-                        {{ run.legal_name }} ·
                         {{ run.status === 'CLOSED' ? 'Cerrada' : 'Borrador' }}
                     </p>
                 </div>
@@ -215,10 +189,7 @@ function upload(event: SubmitEvent): void {
                         >
                             <option :value="undefined">Todas</option>
                             <option
-                                v-for="branch in branches.filter(
-                                    (item) =>
-                                        item.company_id === run.company_id,
-                                )"
+                                v-for="branch in branches"
                                 :key="branch.id"
                                 :value="String(branch.id)"
                             >
@@ -226,12 +197,16 @@ function upload(event: SubmitEvent): void {
                             </option>
                         </select>
                     </div>
-                    <Button v-if="can('payroll.report')" as-child variant="outline"
+                    <Button
+                        v-if="can('payroll.report')"
+                        as-child
+                        variant="outline"
                         ><a :href="reportLink(run)">Descargar CSV</a></Button
                     >
                     <Button
                         v-if="
-                            can('payroll.close') && run.period_status === 'OPEN' &&
+                            can('payroll.close') &&
+                            run.period_status === 'OPEN' &&
                             latestRunIds.has(run.id)
                         "
                         type="button"

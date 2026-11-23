@@ -49,7 +49,9 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
 <template>
     <Head title="Autenticación de dos factores" />
 
-    <div class="space-y-6">
+    <div
+        class="space-y-6 rounded-2xl border border-border/80 bg-card p-5 shadow-surface sm:p-7"
+    >
         <template v-if="!showRecoveryInput">
             <Form
                 v-bind="store.form()"
@@ -65,6 +67,7 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                     <div class="flex w-full items-center justify-center">
                         <InputOTP
                             id="otp"
+                            aria-label="Código de autenticación de seis dígitos"
                             v-model="code"
                             :maxlength="6"
                             :disabled="processing"
@@ -107,6 +110,7 @@ const toggleRecoveryMode = (clearErrors: () => void): void => {
                 <Input
                     name="recovery_code"
                     type="text"
+                    aria-label="Código de recuperación"
                     placeholder="Ingrese el código de recuperación"
                     v-focus
                     required

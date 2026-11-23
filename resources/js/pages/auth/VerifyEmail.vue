@@ -24,7 +24,8 @@ defineProps<{
 
     <div
         v-if="status === 'verification-link-sent'"
-        class="mb-4 rounded-md bg-success px-3 py-2 text-center text-sm font-medium text-success-foreground"
+        role="status"
+        class="mb-4 rounded-xl border border-success/30 bg-success/30 px-4 py-3 text-center text-sm font-medium text-success-foreground"
     >
         Enviamos un nuevo enlace de verificación al correo que registró.
     </div>

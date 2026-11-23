@@ -44,6 +44,7 @@ class EmployeeImportTest extends TestCase
     public function test_admin_can_open_import_page(): void
     {
         $companyId = $this->company();
+        config(['workforce.company_code' => 'LATCO']);
         $admin = $this->admin();
 
         $this->actingAs($admin)
@@ -51,8 +52,7 @@ class EmployeeImportTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('admin/EmployeesImport')
-                ->where('companies.0.id', $companyId)
-                ->where('companies.0.legal_name', 'Example Company'));
+                ->missing('companies'));
     }
 
     public function test_admin_can_download_template(): void
@@ -69,6 +69,7 @@ class EmployeeImportTest extends TestCase
     {
         Storage::fake('local');
         $companyId = $this->company();
+        config(['workforce.company_code' => 'LATCO']);
         $admin = $this->admin();
         $file = $this->workbook([[
             'EMP-001', 'CI', '1234567', '1A', 'Ana', null, 'Lopez', 'Garcia', null,
@@ -76,7 +77,7 @@ class EmployeeImportTest extends TestCase
         ]]);
 
         $this->actingAs($admin)
-            ->post('/admin/employees/import', ['company_id' => $companyId, 'file' => $file])
+            ->post('/admin/employees/import', ['file' => $file])
             ->assertRedirect('/admin/employees/import');
 
         $this->assertDatabaseHas('employees', [
@@ -107,10 +108,38 @@ class EmployeeImportTest extends TestCase
         ]);
     }
 
+    public function test_import_rejects_client_selected_company(): void
+    {
+        Storage::fake('local');
+        $companyId = $this->company();
+        DB::table('companies')->insertGetId([
+            'code' => 'OTHER',
+            'legal_name' => 'Other company',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        config(['workforce.company_code' => 'LATCO']);
+        $file = $this->workbook([[
+            'EMP-001', 'CI', '1234567', null, 'Ana', null, 'Lopez', null, null,
+            null, '2020-02-01', '2020-02-01', null, 'ACTIVE',
+        ]]);
+
+        $this->actingAs($this->admin())
+            ->from('/admin/employees/import')
+            ->post('/admin/employees/import', ['company_id' => $companyId + 1, 'file' => $file])
+            ->assertRedirect('/admin/employees/import')
+            ->assertSessionHasErrors('company_id');
+
+        $this->assertSame(0, DB::table('employees')->count());
+        $this->assertSame(0, DB::table('import_batches')->count());
+        $this->assertSame([], Storage::disk('local')->allFiles());
+    }
+
     public function test_duplicate_employee_code_rejects_the_whole_file_without_partial_import(): void
     {
         Storage::fake('local');
         $companyId = $this->company();
+        config(['workforce.company_code' => 'LATCO']);
         $admin = $this->admin();
         $file = $this->workbook([
             ['EMP-001', 'CI', '1234567', null, 'Ana', null, 'Lopez', null, null, null, '2020-02-01', '2020-02-01', null, 'ACTIVE'],
@@ -119,7 +148,7 @@ class EmployeeImportTest extends TestCase
 
         $this->actingAs($admin)
             ->from('/admin/employees/import')
-            ->post('/admin/employees/import', ['company_id' => $companyId, 'file' => $file])
+            ->post('/admin/employees/import', ['file' => $file])
             ->assertRedirect('/admin/employees/import')
             ->assertSessionHasErrors('file');
 
@@ -134,6 +163,7 @@ class EmployeeImportTest extends TestCase
     {
         Storage::fake('local');
         $companyId = $this->company();
+        config(['workforce.company_code' => 'LATCO']);
         $admin = $this->admin();
         DB::table('employees')->insert([
             'company_id' => $companyId,
@@ -153,7 +183,7 @@ class EmployeeImportTest extends TestCase
 
         $this->actingAs($admin)
             ->from('/admin/employees/import')
-            ->post('/admin/employees/import', ['company_id' => $companyId, 'file' => $file])
+            ->post('/admin/employees/import', ['file' => $file])
             ->assertRedirect('/admin/employees/import')
             ->assertSessionHasErrors('file');
 
@@ -184,7 +214,7 @@ class EmployeeImportTest extends TestCase
     private function company(): int
     {
         return (int) DB::table('companies')->insertGetId([
-            'code' => 'ACME',
+            'code' => 'LATCO',
             'legal_name' => 'Example Company',
             'created_at' => now(),
             'updated_at' => now(),

@@ -18,14 +18,15 @@ class MonthlyPayrollUploadTest extends TestCase
     public function test_monthly_upload_reuses_ci_and_preserves_branch_and_entry_date(): void
     {
         Storage::fake('local');
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         $admin = $this->administrativeUser();
         $this->actingAs($admin);
 
         foreach ([1 => 'SCZ', 2 => 'LPZ'] as $month => $branch) {
             $file = $this->workbook($branch);
             $this->post('/admin/payroll', [
-                'company_id' => $company, 'period' => "2026-0{$month}", 'file' => $file,
+                'period' => "2026-0{$month}", 'file' => $file,
             ])->assertSessionHasNoErrors()->assertRedirect('/admin/payroll');
         }
 
@@ -45,6 +46,22 @@ class MonthlyPayrollUploadTest extends TestCase
         }
     }
 
+    public function test_upload_uses_the_configured_company_instead_of_a_submitted_company_id(): void
+    {
+        Storage::fake('local');
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        $otherCompany = DB::table('companies')->insertGetId(['code' => 'OTHER', 'legal_name' => 'Other company']);
+        config(['workforce.company_code' => 'LATCO']);
+        $this->actingAs($this->administrativeUser());
+
+        $this->post('/admin/payroll', [
+            'company_id' => $otherCompany, 'period' => '2026-01', 'file' => $this->workbook('SCZ'),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('payroll_periods', ['company_id' => $company, 'year' => 2026, 'month' => 1]);
+        $this->assertDatabaseMissing('payroll_periods', ['company_id' => $otherCompany]);
+    }
+
     public function test_unauthorized_user_cannot_upload_download_or_close(): void
     {
         $this->actingAs(User::factory()->create(['active' => true, 'is_admin' => false]));
@@ -57,10 +74,11 @@ class MonthlyPayrollUploadTest extends TestCase
     public function test_duplicate_upload_and_upload_after_closing_do_not_modify_committed_data(): void
     {
         Storage::fake('local');
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         $this->actingAs($this->administrativeUser());
         $file = $this->workbook('SCZ');
-        $payload = ['company_id' => $company, 'period' => '2026-01', 'file' => $file];
+        $payload = ['period' => '2026-01', 'file' => $file];
 
         $this->post('/admin/payroll', $payload)->assertSessionHasNoErrors();
         $items = DB::table('payroll_items')->orderBy('id')->get()->toJson();
@@ -82,10 +100,11 @@ class MonthlyPayrollUploadTest extends TestCase
     public function test_failed_second_row_rolls_back_employee_branch_and_private_file(): void
     {
         Storage::fake('local');
-        $company = DB::table('companies')->insertGetId(['code' => 'TEST', 'legal_name' => 'Test company']);
+        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
         $this->actingAs($this->administrativeUser());
         $this->post('/admin/payroll', [
-            'company_id' => $company, 'period' => '2026-01', 'file' => $this->workbook('SCZ', str_repeat('9', 61)),
+            'period' => '2026-01', 'file' => $this->workbook('SCZ', str_repeat('9', 61)),
         ])->assertSessionHasErrors(['file' => 'Fila 3: el C.I. o la sucursal supera la longitud permitida.']);
 
         foreach (['employees', 'branches', 'payroll_periods', 'import_batches', 'import_rows', 'payroll_items'] as $table) {

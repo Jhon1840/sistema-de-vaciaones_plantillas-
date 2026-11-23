@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AccessController;
 use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\EmployeeImportController;
+use App\Http\Controllers\Admin\LeaveRequestController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
 use Illuminate\Support\Facades\Route;
 
@@ -13,6 +14,13 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 Route::middleware(['auth', 'verified'])->prefix('admin')->name('admin.')->group(function () {
+    Route::get('leave', [LeaveRequestController::class, 'index'])->can('leave.view')->name('leave.index');
+    Route::get('leave/create', [LeaveRequestController::class, 'create'])->can('leave.create')->name('leave.create');
+    Route::get('leave/employees', [LeaveRequestController::class, 'employees'])->can('leave.create')->name('leave.employees');
+    Route::get('leave/preview', [LeaveRequestController::class, 'preview'])->can('leave.create')->name('leave.preview');
+    Route::post('leave', [LeaveRequestController::class, 'store'])->can('leave.create')->name('leave.store');
+    Route::get('leave/{id}', [LeaveRequestController::class, 'show'])->whereNumber('id')->can('leave.view')->name('leave.show');
+    Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
     Route::post('payroll/{period}/close', [MonthlyPayrollController::class, 'close'])->whereNumber('period')->can('payroll.close')->name('payroll.close');

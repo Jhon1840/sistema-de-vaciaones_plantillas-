@@ -167,3 +167,49 @@
         @apply bg-background text-foreground;
     }
 }
+
+@layer components {
+    .admin-shell {
+        @apply bg-background;
+    }
+
+    .admin-shell [data-slot='sidebar-inset'] {
+        @apply min-w-0 bg-background;
+    }
+
+    .admin-shell main {
+        @apply min-w-0;
+    }
+
+    .admin-shell main > header h1 {
+        @apply text-2xl font-semibold tracking-tight text-foreground sm:text-3xl;
+    }
+
+    .admin-shell main > :is(section, form, ul, article).bg-card,
+    .admin-shell main > div > :is(section, article).bg-card {
+        @apply rounded-xl border-border bg-card shadow-surface;
+    }
+
+    .admin-shell input:focus-visible,
+    .admin-shell select:focus-visible,
+    .admin-shell textarea:focus-visible,
+    .admin-shell button:focus-visible,
+    .admin-shell a:focus-visible {
+        outline: 2px solid var(--ring);
+        outline-offset: 2px;
+    }
+
+    .admin-shell button:not(:disabled),
+    .admin-shell a {
+        transition-property: color, background-color, border-color, box-shadow;
+        transition-duration: 150ms;
+        transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .admin-shell button,
+    .admin-shell a {
+        transition-duration: 0ms !important;
+    }
+}

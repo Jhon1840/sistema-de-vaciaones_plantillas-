@@ -2,7 +2,8 @@
 import {
     ArrowRight,
     CircleHelp,
-    LifeBuoy,
+    FileSpreadsheet,
+    LayoutGrid,
     UserRound,
     UsersRound,
 } from '@lucide/vue';
@@ -48,17 +49,17 @@ defineOptions({
     >
         <section
             aria-labelledby="dashboard-title"
-            class="relative isolate overflow-hidden rounded-2xl bg-primary text-primary-foreground shadow-surface"
+            class="relative isolate overflow-hidden rounded-2xl border border-border bg-card text-card-foreground shadow-surface"
         >
             <div
                 aria-hidden="true"
-                class="pointer-events-none absolute -top-24 -right-20 z-0 size-72 rounded-full border border-primary-foreground/10"
+                class="pointer-events-none absolute -top-24 -right-20 z-0 size-72 rounded-full border border-primary/10"
             >
                 <div
-                    class="absolute inset-8 rounded-full border border-primary-foreground/10"
+                    class="absolute inset-8 rounded-full border border-primary/10"
                 />
                 <div
-                    class="absolute inset-16 rounded-full border border-primary-foreground/10"
+                    class="absolute inset-16 rounded-full border border-primary/10"
                 />
             </div>
 
@@ -67,9 +68,9 @@ defineOptions({
             >
                 <div class="max-w-2xl">
                     <p
-                        class="inline-flex items-center rounded-full bg-primary-foreground/10 px-3 py-1 text-xs font-semibold tracking-[0.12em] text-primary-foreground uppercase"
+                        class="inline-flex items-center rounded-full bg-secondary px-3 py-1 text-xs font-semibold tracking-[0.12em] text-primary uppercase"
                     >
-                        Espacio de soporte
+                        Panel de administración
                     </p>
                     <h1
                         id="dashboard-title"
@@ -80,7 +81,7 @@ defineOptions({
                         >
                     </h1>
                     <p
-                        class="mt-3 max-w-xl text-sm leading-6 text-primary-foreground/85 sm:text-base"
+                        class="mt-3 max-w-xl text-sm leading-6 text-muted-foreground sm:text-base"
                     >
                         Acceda a las herramientas de personal y a los datos de
                         su cuenta.
@@ -89,12 +90,56 @@ defineOptions({
 
                 <div
                     aria-hidden="true"
-                    class="hidden size-20 shrink-0 items-center justify-center rounded-2xl border border-primary-foreground/15 bg-primary-foreground/10 sm:flex"
+                    class="hidden size-20 shrink-0 items-center justify-center rounded-2xl border border-border bg-secondary text-primary sm:flex"
                 >
-                    <LifeBuoy class="size-10" :stroke-width="1.75" />
+                    <LayoutGrid class="size-10" :stroke-width="1.75" />
                 </div>
             </div>
         </section>
+
+        <nav
+            v-if="page.props.auth.user?.is_admin"
+            aria-label="Accesos rápidos"
+            class="grid gap-4 sm:grid-cols-2"
+        >
+            <Link
+                href="/admin/employees"
+                class="group flex min-h-24 items-center gap-4 rounded-xl border border-border bg-card p-5 shadow-surface hover:border-primary/40 hover:bg-secondary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+                <span
+                    class="flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary"
+                    ><UsersRound class="size-5" :stroke-width="1.75"
+                /></span>
+                <span class="min-w-0 flex-1"
+                    ><strong class="block font-semibold">Empleados</strong
+                    ><span class="text-sm text-muted-foreground"
+                        >Consultar y gestionar personal</span
+                    ></span
+                >
+                <ArrowRight
+                    class="size-4 shrink-0 text-muted-foreground group-hover:text-primary"
+                />
+            </Link>
+            <Link
+                href="/admin/payroll"
+                class="group flex min-h-24 items-center gap-4 rounded-xl border border-border bg-card p-5 shadow-surface hover:border-primary/40 hover:bg-secondary/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+                <span
+                    class="flex size-11 shrink-0 items-center justify-center rounded-lg bg-secondary text-primary"
+                    ><FileSpreadsheet class="size-5" :stroke-width="1.75"
+                /></span>
+                <span class="min-w-0 flex-1"
+                    ><strong class="block font-semibold"
+                        >Planillas mensuales</strong
+                    ><span class="text-sm text-muted-foreground"
+                        >Revisar períodos y reportes</span
+                    ></span
+                >
+                <ArrowRight
+                    class="size-4 shrink-0 text-muted-foreground group-hover:text-primary"
+                />
+            </Link>
+        </nav>
 
         <div
             class="grid gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(17rem,0.8fr)]"
@@ -176,7 +221,7 @@ defineOptions({
                             id="account-title"
                             class="mt-1 text-lg font-semibold tracking-tight text-card-foreground"
                         >
-                            {{ page.props.auth.user?.name || 'Your account' }}
+                            {{ page.props.auth.user?.name || 'Su cuenta' }}
                         </h2>
                         <p
                             class="mt-2 text-sm break-words text-muted-foreground"

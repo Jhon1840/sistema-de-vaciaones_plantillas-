@@ -36,5 +36,13 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <server name="APP_ENV" value="testing"/>
+        <server name="CACHE_STORE" value="array"/>
+        <server name="DB_DATABASE" value="repsol_test"/>
+        <server name="DB_URL" value=""/>
+        <server name="QUEUE_CONNECTION" value="sync"/>
+        <server name="SESSION_DRIVER" value="array"/>
+        <env name="WORKFORCE_COMPANY_CODE" value="LATCO" force="true"/>
+        <server name="WORKFORCE_COMPANY_CODE" value="LATCO"/>
     </php>
 </phpunit>

@@ -19,6 +19,14 @@ final class MonthlyPayrollWorkbook
         'N' => 'FECHA INGRESO',
     ];
 
+    private const FLAT_HEADERS = [
+        'B' => 'CODIGO DE EMPLEADO',
+        'D' => 'SUCURSAL',
+        'E' => 'C.I.',
+        'I' => 'APELLIDOS Y NOMBRES',
+        'O' => 'FECHA INGRESO',
+    ];
+
     private const AMOUNTS = [
         5 => 'saldo_credito_fiscal', 16 => 'haber_basico', 18 => 'sueldo_basico', 20 => 'bono_antiguedad',
         22 => 'importe_horas_extras', 23 => 'bono_produccion', 24 => 'otros_bonos', 26 => 'importe_dominicales',
@@ -26,7 +34,7 @@ final class MonthlyPayrollWorkbook
         31 => 'anticipo_sueldo', 32 => 'total_descuentos', 33 => 'liquido_pagable',
     ];
 
-    /** @return list<array{row_number: int, branch: string, ci: string, full_name: string, hire_date: string, historical: array<string, string|null>}> */
+    /** @return array{sheet: string, rows: list<array{row_number: int, employee_code?: string, branch: string, ci: string, full_name: string, hire_date: string, historical: array<string, string|null>}>} */
     public function read(string $path): array
     {
         $options = new Options;
@@ -38,41 +46,44 @@ final class MonthlyPayrollWorkbook
             $reader->open($path);
             $opened = true;
             foreach ($reader->getSheetIterator() as $sheet) {
-                if (mb_strtoupper(trim($sheet->getName())) !== 'PLANILLA TOTAL') {
-                    continue;
-                }
-
-                $hasHeader = false;
+                $legacySheet = mb_strtoupper(trim($sheet->getName())) === 'PLANILLA TOTAL';
+                $offset = null;
                 $rows = [];
                 $seen = [];
                 foreach ($sheet->getRowIterator() as $number => $row) {
                     $cells = $row->toArray();
-                    if (! $hasHeader) {
-                        $hasHeader = $this->isHeader($cells);
+                    if ($offset === null) {
+                        $offset = $this->headerOffset($cells, $legacySheet);
 
                         continue;
                     }
 
-                    $ordinal = $cells[1] ?? null;
+                    $ordinal = $cells[$offset === 1 ? 0 : 1] ?? null;
                     if ((! is_string($ordinal) && ! is_int($ordinal)) || ! ctype_digit(trim((string) $ordinal))) {
                         continue;
                     }
 
-                    $branch = $this->text($cells[2] ?? null);
-                    $ci = $this->text($cells[3] ?? null);
-                    $name = $this->text($cells[7] ?? null);
-                    $hireDate = $this->date($cells[13] ?? null);
+                    $branch = $this->text($cells[2 + $offset] ?? null);
+                    $ci = $this->text($cells[3 + $offset] ?? null);
+                    $name = $this->text($cells[7 + $offset] ?? null);
+                    $hireDate = $this->date($cells[13 + $offset] ?? null, $options->SHOULD_USE_1904_DATES);
                     if ($branch === '' || $ci === '' || $name === '' || $hireDate === null) {
                         $this->fail("Fila {$number}: complete la sucursal, el C.I., el nombre y la fecha de ingreso.");
                     }
-                    $identity = mb_strtoupper($ci);
+                    $code = $offset === 1 ? $this->text($cells[1] ?? null) : null;
+                    if ($code === '') {
+                        $this->fail("Fila {$number}: complete el código de empleado.");
+                    }
+
+                    $identity = $code ?? mb_strtoupper($ci);
                     if (isset($seen[$identity])) {
-                        $this->fail("Fila {$number}: el C.I. ya aparece en la fila {$seen[$identity]}.");
+                        $field = $code === null ? 'el C.I.' : 'el código de empleado';
+                        $this->fail("Fila {$number}: {$field} ya aparece en la fila {$seen[$identity]}.");
                     }
                     $seen[$identity] = $number;
                     $historical = [];
                     foreach (self::AMOUNTS as $column => $field) {
-                        $cell = $row->getCellAtIndex($column);
+                        $cell = $row->getCellAtIndex($column + $offset);
                         $amount = $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell?->getValue();
                         if ($cell instanceof FormulaCell && $amount === null) {
                             $this->fail("Fila {$number}: hay una fórmula sin resultado guardado. Abra y guarde el archivo en Excel antes de importarlo.");
@@ -87,17 +98,24 @@ final class MonthlyPayrollWorkbook
                             $this->fail("Fila {$number}: hay un importe inválido en la planilla.");
                         }
                     }
-                    $rows[] = ['row_number' => (int) $number, 'branch' => $branch, 'ci' => $ci, 'full_name' => $name, 'hire_date' => $hireDate, 'historical' => $historical];
+                    $rows[] = [
+                        'row_number' => (int) $number, 'branch' => $branch, 'ci' => $ci, 'full_name' => $name,
+                        'hire_date' => $hireDate, 'historical' => $historical,
+                        ...($code === null ? [] : ['employee_code' => $code]),
+                    ];
                 }
 
+                if ($offset === null) {
+                    continue;
+                }
                 if ($rows === []) {
-                    $this->fail($hasHeader ? 'La planilla no contiene filas de empleados.' : 'No se encontraron los encabezados de la planilla mensual.');
+                    $this->fail('La planilla no contiene filas de empleados.');
                 }
 
-                return $rows;
+                return ['sheet' => $sheet->getName(), 'rows' => $rows];
             }
 
-            $this->fail('El archivo debe contener la hoja PLANILLA TOTAL.');
+            $this->fail('No se encontraron los encabezados de la planilla de sueldos.');
         } catch (ValidationException $exception) {
             throw $exception;
         } catch (Throwable $exception) {
@@ -112,9 +130,22 @@ final class MonthlyPayrollWorkbook
     }
 
     /** @param array<int, mixed> $cells */
-    private function isHeader(array $cells): bool
+    public function headerOffset(array $cells, bool $legacySheet): ?int
     {
-        foreach (self::HEADERS as $column => $name) {
+        if ($this->isHeader($cells, self::FLAT_HEADERS)) {
+            return 1;
+        }
+
+        return $legacySheet && $this->isHeader($cells, self::HEADERS) ? 0 : null;
+    }
+
+    /**
+     * @param  array<int, mixed>  $cells
+     * @param  array<string, string>  $headers
+     */
+    private function isHeader(array $cells, array $headers): bool
+    {
+        foreach ($headers as $column => $name) {
             if (mb_strtoupper($this->text($cells[ord($column) - ord('A')] ?? null)) !== $name) {
                 return false;
             }
@@ -128,10 +159,13 @@ final class MonthlyPayrollWorkbook
         return is_string($value) || is_int($value) ? trim((string) $value) : '';
     }
 
-    private function date(mixed $value): ?string
+    private function date(mixed $value, bool $uses1904Dates): ?string
     {
         if ($value instanceof DateTimeInterface) {
             return $value->format('Y-m-d');
+        }
+        if (is_int($value)) {
+            return ExcelDate::fromSerial($value, $uses1904Dates);
         }
         if (! is_string($value)) {
             return null;

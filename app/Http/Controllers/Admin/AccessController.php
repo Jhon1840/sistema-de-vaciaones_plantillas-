@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\AdminAccess;
 use App\Services\AdminAudit;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -13,12 +14,10 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Inertia\Inertia;
-use Inertia\Response;
 
 final class AccessController extends Controller
 {
-    public function index(): Response
+    public function index(): View
     {
         $grants = DB::table('role_permissions')->orderBy('permission')->get()->groupBy('role_id');
         $memberships = DB::table('role_user')->orderBy('role_id')->get()->groupBy('user_id');
@@ -29,7 +28,7 @@ final class AccessController extends Controller
             ->paginate(25, ['id', 'name', 'email', 'active', 'email_verified_at'])
             ->through(fn ($user) => [...(array) $user, 'roles' => $memberships->get($user->id, collect())->pluck('role_id')]);
 
-        return Inertia::render('admin/Access', [
+        return view('admin.access', [
             'roles' => $roles,
             'users' => $users,
             'permissions' => array_diff_key(AdminAccess::LABELS, ['access.manage' => true]),
@@ -42,6 +41,9 @@ final class AccessController extends Controller
             $admin = $access->adminRole(lock: true);
             Gate::authorize('access.manage');
             abort_if($role === $admin, 403);
+            if ($request->boolean('permissions_present')) {
+                $request->mergeIfMissing(['permissions' => []]);
+            }
             $data = $request->validate([
                 'name' => ['required', 'string', 'max:100', Rule::unique('roles', 'name')->ignore($role)],
                 'permissions' => ['present', 'array'],
@@ -74,6 +76,9 @@ final class AccessController extends Controller
             $admin = $access->adminRole(lock: true);
             Gate::authorize('access.manage');
             $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            if ($request->boolean('roles_present')) {
+                $request->mergeIfMissing(['roles' => []]);
+            }
             $data = $request->validate(['roles' => ['present', 'array'], 'roles.*' => ['integer', 'distinct', Rule::exists('roles', 'id')]]);
             $before = DB::table('role_user')->where('user_id', $user->id)->orderBy('role_id')->pluck('role_id')->map(fn ($id) => (int) $id)->all();
             $after = array_map('intval', $data['roles']);

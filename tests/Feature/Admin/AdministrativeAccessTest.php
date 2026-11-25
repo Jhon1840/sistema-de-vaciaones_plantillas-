@@ -18,7 +18,7 @@ class AdministrativeAccessTest extends TestCase
         $this->actingAs($user)->get('/admin/access')->assertForbidden();
         $role = DB::table('roles')->where('key', 'system-admin')->value('id');
         DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $user->id]);
-        $this->withoutVite()->get('/admin/access')->assertOk();
+        $this->get('/admin/access')->assertOk();
         $this->put("/admin/access/users/{$user->id}/roles", ['roles' => []])->assertSessionHasErrors('roles');
     }
 
@@ -28,7 +28,7 @@ class AdministrativeAccessTest extends TestCase
         DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'LATCO']);
         $admin = $this->administrativeUser();
         $member = User::factory()->create(['active' => true]);
-        $this->withoutVite()->actingAs($admin)->post('/admin/access/roles', [
+        $this->actingAs($admin)->post('/admin/access/roles', [
             'name' => 'Payroll viewer', 'permissions' => ['payroll.view'],
         ])->assertSessionHasNoErrors();
         $role = DB::table('roles')->where('name', 'Payroll viewer')->value('id');
@@ -84,7 +84,7 @@ class AdministrativeAccessTest extends TestCase
         $other = User::factory()->create(['is_admin' => false, 'active' => true]);
         $migration->up();
 
-        $this->actingAs($legacy)->withoutVite()->get('/admin/access')->assertOk();
+        $this->actingAs($legacy)->get('/admin/access')->assertOk();
         $this->actingAs($other)->get('/admin/access')->assertForbidden();
     }
 }

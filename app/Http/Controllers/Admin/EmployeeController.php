@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\AdminAudit;
+use App\Services\EmployeeDirectory;
 use App\Services\OperatingCompany;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -13,8 +15,6 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Inertia\Inertia;
-use Inertia\Response;
 
 final class EmployeeController extends Controller
 {
@@ -26,68 +26,35 @@ final class EmployeeController extends Controller
 
     private const FULL_NAME = "coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name))";
 
-    private const SORT_COLUMNS = [
-        'code' => 'e.employee_code',
-        'name' => self::FULL_NAME,
-        'branch' => 'b.name',
-        'position' => 'j.name',
-        'status' => "case when e.archived_at is not null then 'ARCHIVED' else e.status end",
-    ];
-
-    private const PAGE_SIZES = [10, 20, 50, 100];
-
-    public function index(Request $request, OperatingCompany $operatingCompany): Response|RedirectResponse
+    public function index(Request $request, OperatingCompany $operatingCompany, EmployeeDirectory $directory): View|RedirectResponse
     {
         $companyId = $operatingCompany->id();
         $filter = $request->validate([
             'q' => ['nullable', 'string', 'max:100'],
             'branch' => ['nullable', 'integer'],
             'state' => ['nullable', Rule::in(['current', 'archived', 'all', 'ACTIVE', 'INACTIVE'])],
-            'sort' => ['nullable', Rule::in(array_keys(self::SORT_COLUMNS))],
+            'sort' => ['nullable', Rule::in(array_keys(EmployeeDirectory::SORT_COLUMNS))],
             'direction' => ['nullable', Rule::in(['asc', 'desc'])],
-            'per_page' => ['nullable', 'integer', Rule::in(self::PAGE_SIZES)],
+            'per_page' => ['nullable', 'integer', Rule::in(EmployeeDirectory::PAGE_SIZES)],
         ]);
         $state = $filter['state'] ?? 'current';
         $sort = $filter['sort'] ?? 'code';
         $direction = $filter['direction'] ?? 'asc';
         $perPage = (int) ($filter['per_page'] ?? 20);
-        $query = DB::table('employees as e')->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
-            ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
-            ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')
-            ->where('e.company_id', $companyId);
-        if ($state === 'archived') {
-            $query->whereNotNull('e.archived_at');
-        } elseif ($state !== 'all') {
-            $query->whereNull('e.archived_at');
-            if ($state !== 'current') {
-                $query->where('e.status', $state);
-            }
-        }
-        if (isset($filter['branch'])) {
-            $query->where('p.branch_id', $filter['branch']);
-        }
-        if (isset($filter['q'])) {
-            $needle = '%'.addcslashes(mb_strtolower($filter['q']), '\\%_').'%';
-            $query->where(fn ($search) => $search->whereRaw('lower(e.employee_code) like ?', [$needle])
-                ->orWhereRaw('lower('.self::FULL_NAME.') like ?', [$needle]));
-        }
-        $employees = $query->orderBy(DB::raw(self::SORT_COLUMNS[$sort]), $direction)->orderBy('e.id')
-            ->select(['e.id', 'e.employee_code', 'e.status', 'e.archived_at', 'b.name as branch', 'j.name as position'])
-            ->selectRaw(self::FULL_NAME.' as full_name')->paginate($perPage)->onEachSide(1)->withQueryString();
+        $employees = $directory->paginate($companyId, $filter, $state, $sort, $direction, $perPage, max(1, $request->integer('page', 1)));
 
         if ($employees->currentPage() > $employees->lastPage()) {
             return redirect()->to($employees->url($employees->lastPage()));
         }
 
-        return Inertia::render('admin/Employees', [
+        return view('admin.employees', [
             'employees' => $employees,
             'filters' => [...$filter, 'state' => $state, 'sort' => $sort, 'direction' => $direction],
-            'pageSizes' => self::PAGE_SIZES,
             'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
         ]);
     }
 
-    public function show(int $employee, OperatingCompany $operatingCompany): Response
+    public function show(int $employee, OperatingCompany $operatingCompany): View
     {
         $entry = $this->find($employee, companyId: $operatingCompany->id());
         $viewSensitive = Gate::allows('employees.sensitive.view');
@@ -116,7 +83,7 @@ final class EmployeeController extends Controller
             ];
         }
 
-        return Inertia::render('admin/EmployeeDetail', [
+        return view('admin.employee-detail', [
             'employee' => [...$this->visible($this->snapshot($entry), $viewSensitive), 'id' => $employee,
                 'branch' => DB::table('branches')->where('id', $entry->branch_id)->value('name'),
                 'position' => DB::table('positions')->where('id', $entry->position_id)->value('name'),
@@ -125,13 +92,13 @@ final class EmployeeController extends Controller
         ]);
     }
 
-    public function form(OperatingCompany $operatingCompany, ?int $employee = null): Response
+    public function form(OperatingCompany $operatingCompany, ?int $employee = null): View
     {
         $companyId = $operatingCompany->id();
         $entry = $employee === null ? null : $this->find($employee, companyId: $companyId);
         abort_if($entry?->archived_at !== null, 404);
 
-        return Inertia::render('admin/EmployeeForm', [
+        return view('admin.employee-form', [
             'employee' => $entry === null ? null : [...$this->visible($this->snapshot($entry), Gate::allows('employees.sensitive.view')), 'id' => $employee],
             'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
             'positions' => DB::table('positions')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),

@@ -6,31 +6,28 @@ use App\Http\Controllers\Controller;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
+use App\Services\PayrollExcelOpeningView;
+use App\Services\PayrollWorkbookPreview;
+use Carbon\CarbonImmutable;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
-use Inertia\Inertia;
-use Inertia\Response;
+use Illuminate\Support\Facades\Storage;
+use OpenSpout\Reader\Exception\ReaderException;
+use stdClass;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class MonthlyPayrollController extends Controller
 {
-    public function index(OperatingCompany $company): Response
+    public function index(OperatingCompany $company): View
     {
-        $companyId = $company->id();
+        $company->id();
 
-        return Inertia::render('admin/MonthlyPayroll', [
-            'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'company_id', 'name']),
-            'runs' => DB::table('payroll_runs as runs')
-                ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
-                ->where('periods.company_id', $companyId)
-                ->orderByDesc('periods.year')->orderByDesc('periods.month')->orderByDesc('runs.run_version')
-                ->get([
-                    'runs.id', 'runs.period_id', 'runs.run_version', 'runs.status', 'periods.status as period_status',
-                    'periods.year', 'periods.month',
-                ]),
-        ]);
+        return view('admin.monthly-payroll');
     }
 
     public function store(Request $request, MonthlyPayrollUpload $upload, OperatingCompany $company): RedirectResponse
@@ -59,49 +56,81 @@ final class MonthlyPayrollController extends Controller
         return to_route('admin.payroll.index')->with('success', 'El período se cerró correctamente.');
     }
 
-    public function report(Request $request, int $run, OperatingCompany $company): StreamedResponse
+    public function show(Request $request, int $run, OperatingCompany $company, PayrollWorkbookPreview $preview): Response
     {
-        $companyId = $company->id();
-        $record = DB::table('payroll_runs as runs')
-            ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
-            ->where('runs.id', $run)->where('periods.company_id', $companyId)
-            ->first(['runs.run_version', 'periods.year', 'periods.month']);
-        abort_unless($record, 404);
-
-        $input = $request->validate(['branch' => [
-            'sometimes', 'integer', 'min:1', Rule::exists('branches', 'id')->where('company_id', $companyId),
-        ]], [
-            'branch.*' => 'Seleccione una sucursal válida.',
+        $record = $this->sourceWorkbook($run, $company);
+        $input = $request->validate([
+            'sheet' => ['nullable', 'string', 'max:31'],
+            'branch' => ['nullable', 'string', 'max:150'],
         ]);
-        $filename = sprintf('planilla-%04d-%02d-v%d.csv', $record->year, $record->month, $record->run_version);
-        $rows = DB::table('payroll_items')->where('run_id', $run)->orderBy('id');
-        if (isset($input['branch'])) {
-            $rows->where('snapshot_json->branch_id', (string) $input['branch']);
-        }
+        $branch = isset($input['branch']) ? mb_strtolower(trim($input['branch'])) : null;
+        $page = max(1, $request->integer('page', 1));
 
-        return response()->streamDownload(function () use ($rows): void {
-            $output = fopen('php://output', 'w');
-            fwrite($output, "\xEF\xBB\xBF");
-            fputcsv($output, ['Sucursal', 'C.I.', 'Apellidos y nombres', 'Fecha de ingreso', 'Haber básico', 'Total ganado', 'Total descuentos', 'Líquido pagable'], ',', '"', '');
-            foreach ($rows->cursor() as $item) {
-                $snapshot = json_decode($item->snapshot_json, true, flags: JSON_THROW_ON_ERROR);
-                fputcsv($output, [
-                    $this->csvText((string) ($snapshot['branch'] ?? '')),
-                    $this->csvText((string) ($snapshot['identity_document'] ?? '')),
-                    $this->csvText((string) ($snapshot['full_name'] ?? '')),
-                    $snapshot['hire_date'] ?? '',
-                    $item->historical_haber_basico,
-                    $item->historical_total_ganado,
-                    $item->historical_total_descuentos,
-                    $item->historical_liquido_pagable,
-                ], ',', '"', '');
-            }
-            fclose($output);
-        }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8', 'Cache-Control' => 'private, no-store']);
+        try {
+            $data = $preview->read(
+                Storage::disk('local')->path($record->storage_path),
+                $input['sheet'] ?? null,
+                $record->source_sheet,
+                $page,
+                $branch,
+            );
+        } catch (ReaderException) {
+            abort(422, 'No se pudo abrir el archivo Excel de esta planilla.');
+        }
+        abort_if($data === null, 404);
+
+        $rows = new LengthAwarePaginator($data['rows'], $data['total'], PayrollWorkbookPreview::PAGE_SIZE, $page, [
+            'path' => $request->url(), 'query' => ['sheet' => $data['sheet'], 'branch' => $branch],
+        ]);
+        $period = ucfirst(CarbonImmutable::create($record->year, $record->month, 1)->settings(['locale' => 'es'])->isoFormat('MMMM YYYY'));
+
+        return response()->view('admin.payroll-show', [
+            'run' => $run, 'record' => $record, 'period' => $period, 'sheet' => $data['sheet'],
+            'sheets' => $data['sheets'], 'columns' => $data['columns'], 'rows' => $rows,
+            'branches' => $data['branches'], 'branch' => $branch,
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
-    private function csvText(string $text): string
+    public function report(Request $request, int $run, OperatingCompany $company, PayrollExcelOpeningView $openingView): StreamedResponse|BinaryFileResponse
     {
-        return preg_match('/^\s*[=+\-@]|^[\t\r\n]/u', $text) ? "'".$text : $text;
+        $record = $this->sourceWorkbook($run, $company);
+        $input = $request->validate(['branch' => ['prohibited'], 'vista' => ['nullable', 'in:inicio']]);
+
+        $filename = basename(str_replace('\\', '/', (string) $record->original_filename)) ?: 'planilla.xlsx';
+        $headers = [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Cache-Control' => 'private, no-store',
+        ];
+        $disk = Storage::disk('local');
+        if (($input['vista'] ?? null) === 'inicio') {
+            $copy = $openingView->prepare($disk->path($record->storage_path));
+            if ($copy !== null) {
+                clearstatcache(true, $copy);
+
+                return response()->download($copy, $filename, $headers)->deleteFileAfterSend(true);
+            }
+        }
+
+        return $disk->download($record->storage_path, $filename, $headers);
+    }
+
+    private function sourceWorkbook(int $run, OperatingCompany $company): stdClass
+    {
+        $record = DB::table('payroll_runs as runs')
+            ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
+            ->join('import_batches as source', 'source.id', '=', 'runs.source_import_batch_id')
+            ->where('runs.id', $run)
+            ->where('periods.company_id', $company->id())
+            ->whereColumn('source.company_id', 'periods.company_id')
+            ->where('source.source_format', 'xlsx')
+            ->first([
+                'source.storage_path', 'source.original_filename', 'source.source_sheet',
+                'periods.year', 'periods.month', 'runs.run_version',
+            ]);
+
+        abort_if($record === null || ! is_string($record->storage_path), 404);
+        abort_unless(Storage::disk('local')->fileExists($record->storage_path), 404);
+
+        return $record;
     }
 }

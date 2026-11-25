@@ -6,10 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\EmployeeImportService;
 use App\Services\OperatingCompany;
+use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Inertia\Inertia;
-use Inertia\Response as InertiaResponse;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
@@ -17,10 +16,11 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class EmployeeImportController extends Controller
 {
-    public function index(OperatingCompany $operatingCompany): InertiaResponse
+    public function index(OperatingCompany $operatingCompany): View
     {
         $operatingCompany->id();
-        return Inertia::render('admin/EmployeesImport');
+
+        return view('admin.employees-import');
     }
 
     public function store(Request $request, EmployeeImportService $importer, OperatingCompany $operatingCompany): RedirectResponse

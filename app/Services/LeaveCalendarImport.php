@@ -60,7 +60,10 @@ final class LeaveCalendarImport
                         if ($branch === null) {
                             $this->fail("Schedule row {$rowNo} has no branch.");
                         }
+                        // Entrada2 is the return from lunch. A continuous shift leaves both second times blank.
                         $times = ['start' => $this->time($cells[3] ?? null, (int) $rowNo), 'end' => $this->time($cells[4] ?? null, (int) $rowNo), 'start2' => $this->time($cells[5] ?? null, (int) $rowNo), 'end2' => $this->time($cells[6] ?? null, (int) $rowNo)];
+                        $times['tolerance'] = $this->tolerance($cells[7] ?? null, (int) $rowNo);
+                        $times['tolerance2'] = $this->tolerance($cells[8] ?? null, (int) $rowNo);
                         if ($times['start'] === null || $times['end'] === null || $times['start'] >= $times['end'] || (($times['start2'] === null) !== ($times['end2'] === null)) || ($times['start2'] !== null && ($times['start2'] >= $times['end2'] || $times['end'] > $times['start2']))) {
                             $this->fail("Invalid schedule times on row {$rowNo}.");
                         }
@@ -139,8 +142,17 @@ final class LeaveCalendarImport
                         $scheduleId = DB::table('work_schedules')->insertGetId(['company_id' => $companyId, 'code' => $code, 'name' => "Leave calendar {$branch}", 'active' => true]);
                     }
                     foreach ($schedules[$branch] as $weekday => $time) {
-                        DB::table('work_schedule_days')->updateOrInsert(['schedule_id' => $scheduleId, 'iso_weekday' => $weekday], ['is_working' => true, 'morning_start' => $time['start'], 'morning_end' => $time['end'], 'afternoon_start' => $time['start2'], 'afternoon_end' => $time['end2']]);
+                        DB::table('work_schedule_days')->updateOrInsert(['schedule_id' => $scheduleId, 'iso_weekday' => $weekday], [
+                            'is_working' => true,
+                            'morning_start' => $time['start'],
+                            'morning_end' => $time['end'],
+                            'afternoon_start' => $time['start2'],
+                            'afternoon_end' => $time['end2'],
+                            'morning_tolerance_minutes' => $time['tolerance'],
+                            'afternoon_tolerance_minutes' => $time['tolerance2'],
+                        ]);
                     }
+                    DB::table('branches')->where('id', $branchId)->where('company_id', $companyId)->update(['work_schedule_id' => $scheduleId]);
                 }
                 foreach ($holidays as $branch => $items) {
                     foreach ($items as $date => $detail) {
@@ -209,6 +221,19 @@ final class LeaveCalendarImport
             }
         }
         $this->fail("Invalid time on schedule row {$row}.");
+    }
+
+    private function tolerance(mixed $value, int $row): ?int
+    {
+        $text = trim((string) $value);
+        if ($text === '') {
+            return null;
+        }
+        if (! preg_match('/^(\d{1,2})(?:\s*min)?$/iD', $text, $matches)) {
+            $this->fail("Invalid attendance tolerance on schedule row {$row}.");
+        }
+
+        return (int) $matches[1];
     }
 
     private function date(mixed $value): ?string

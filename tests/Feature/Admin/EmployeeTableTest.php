@@ -4,7 +4,6 @@ namespace Tests\Feature\Admin;
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
 class EmployeeTableTest extends TestCase
@@ -30,33 +29,27 @@ class EmployeeTableTest extends TestCase
             ]);
         }
 
-        $this->actingAs($this->administrativeUser())->withoutVite();
-        $this->get('/admin/employees')->assertInertia(fn (Assert $page) => $page
-            ->where('employees.per_page', 20)
-            ->where('employees.data.0.employee_code', 'EMP-01')
-        );
+        $this->actingAs($this->administrativeUser());
+        $initial = $this->get('/admin/employees')->assertOk()->assertViewIs('admin.employees');
+        $this->assertSame(20, $initial->viewData('employees')->perPage());
+        $initial->assertSeeInOrder(['EMP-01', 'EMP-02']);
 
         $query = ['q' => 'Demo', 'branch' => (string) $branch, 'state' => 'ACTIVE', 'sort' => 'name', 'direction' => 'desc', 'per_page' => '10'];
         $response = $this->get('/admin/employees?'.http_build_query($query));
-        $response->assertInertia(fn (Assert $page) => $page
-            ->where('filters.sort', 'name')
-            ->where('filters.direction', 'desc')
-            ->where('employees.per_page', 10)
-            ->where('employees.total', 11)
-            ->has('employees.data', 10)
-            ->where('employees.data.0.employee_code', 'EMP-01')
-            ->where('employees.data.1.employee_code', 'EMP-02')
-            ->where('employees.data.9.employee_code', 'EMP-10')
-        );
+        $response->assertOk()->assertSeeInOrder(['EMP-01', 'EMP-02', 'EMP-10']);
+        $this->assertSame('name', $response->viewData('filters')['sort']);
+        $this->assertSame('desc', $response->viewData('filters')['direction']);
+        $page = $response->viewData('employees');
+        $this->assertSame(10, $page->perPage());
+        $this->assertSame(11, $page->total());
+        $this->assertCount(10, $page->items());
 
-        $next = $response->viewData('page')['props']['employees']['next_page_url'];
+        $next = $page->nextPageUrl();
         parse_str(parse_url($next, PHP_URL_QUERY), $nextQuery);
         $this->assertSame($query + ['page' => '2'], $nextQuery);
-        $this->get($next)->assertInertia(fn (Assert $page) => $page
-            ->where('employees.current_page', 2)
-            ->has('employees.data', 1)
-            ->where('employees.data.0.employee_code', 'EMP-11')
-        );
+        $last = $this->get($next)->assertOk()->assertSee('EMP-11');
+        $this->assertSame(2, $last->viewData('employees')->currentPage());
+        $this->assertCount(1, $last->viewData('employees')->items());
 
         $this->get('/admin/employees?'.http_build_query(['page' => 99] + $query))->assertRedirect($next);
     }

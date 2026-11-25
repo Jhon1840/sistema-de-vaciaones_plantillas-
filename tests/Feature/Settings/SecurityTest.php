@@ -5,7 +5,6 @@ namespace Tests\Feature\Settings;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
-use Inertia\Testing\AssertableInertia as Assert;
 use Laravel\Fortify\Features;
 use Tests\TestCase;
 
@@ -34,15 +33,9 @@ class SecurityTest extends TestCase
             ->withSession(['auth.password_confirmed_at' => time()])
             /* @end-chisel-password-confirmation */
             ->get(route('security.edit'))
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('settings/Security')
-                /* @chisel-passkeys */
-                ->where('canManagePasskeys', true)
-                ->where('passkeys', [])
-                /* @end-chisel-passkeys */
-                ->where('canManageTwoFactor', true)
-                ->where('twoFactorEnabled', false),
-            );
+            ->assertOk()->assertViewIs('settings.security')
+            ->assertViewHasAll(['canManagePasskeys' => true, 'passkeys' => [], 'canManageTwoFactor' => true, 'twoFactorEnabled' => false])
+            ->assertSee('Activar segundo factor');
     }
 
     /* @chisel-password-confirmation */
@@ -78,16 +71,11 @@ class SecurityTest extends TestCase
             /* @end-chisel-password-confirmation */
             ->get(route('security.edit'))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('settings/Security')
-                /* @chisel-passkeys */
-                ->where('canManagePasskeys', false)
-                ->where('passkeys', [])
-                /* @end-chisel-passkeys */
-                ->where('canManageTwoFactor', false)
-                ->missing('twoFactorEnabled')
-                ->missing('requiresConfirmation'),
-            );
+            ->assertViewIs('settings.security')
+            ->assertViewHasAll(['canManagePasskeys' => false, 'passkeys' => [], 'canManageTwoFactor' => false])
+            ->assertViewMissing('twoFactorEnabled')
+            ->assertViewMissing('requiresConfirmation')
+            ->assertDontSee('Activar segundo factor');
     }
 
     public function test_password_can_be_updated()

@@ -6,7 +6,6 @@ use App\Models\User;
 use Database\Seeders\LeaveModuleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
-use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class LeaveWorkflowTest extends TestCase
@@ -15,33 +14,59 @@ class LeaveWorkflowTest extends TestCase
 
     public function test_assigned_talent_human_approves_and_charges_once(): void
     {
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 24));
         [$actor, $approver, $payload] = $this->fixture();
         $this->actingAs($actor)->post('/admin/leave', $payload)->assertSessionHasNoErrors();
         $request = DB::table('leave_requests')->sole();
         $this->assertSame('requested', $request->state);
         $this->assertNotEmpty($request->request_no);
         $this->assertSame('1.50', $request->requested_days);
-        $this->withoutVite()->get('/admin/leave?q='.$request->request_no)
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('admin/leave/Index')
-                ->has('requests.data', 1)->where('requests.data.0.request_no', $request->request_no));
+        $slipUrl = route('admin.leave.vacation-slip', $request->id);
+        $this->get($slipUrl)->assertNotFound();
+        $this->get('/admin/leave?q='.$request->request_no)
+            ->assertOk()->assertViewIs('admin.leave.index')
+            ->assertSee($request->request_no)
+            ->assertSeeText('SOL-…'.substr($request->request_no, -6))
+            ->assertDontSeeText($request->request_no)
+            ->assertDontSee('Imprimir boleta')
+            ->assertViewHas('requests', fn ($requests) => $requests->total() === 1);
         $url = '/admin/leave/'.$request->id.'/decision';
 
         $this->post($url, ['state' => 'approved'])->assertForbidden();
-        $this->actingAs($approver)->post($url, ['state' => 'approved'])->assertSessionHasErrors('state');
         $this->assertDatabaseHas('leave_requests', ['id' => $request->id, 'state' => 'requested']);
         $this->assertDatabaseCount('vacation_ledger', 0);
 
         DB::table('vacation_ledger')->insert([
             'employee_id' => $payload['employee_id'], 'entry_date' => '2026-01-01', 'recorded_at' => now(),
-            'entry_type' => 'adjustment', 'delta_days' => '2.00', 'source_key' => 'test-opening',
+            'entry_type' => 'adjustment', 'delta_days' => '0.50', 'source_key' => 'test-opening',
         ]);
-        $this->post($url, ['state' => 'approved', 'approver_comment' => 'Confirmado'])->assertSessionHasNoErrors();
+        $this->actingAs($approver)->post($url, ['state' => 'approved', 'approver_comment' => 'Confirmado'])->assertSessionHasNoErrors();
         $this->assertDatabaseHas('leave_requests', ['id' => $request->id, 'state' => 'approved', 'approver_comment' => 'Confirmado']);
         $this->assertDatabaseHas('vacation_ledger', ['request_id' => $request->id, 'delta_days' => '-1.50']);
+        $this->get('/admin/leave')->assertOk()->assertSeeText('Imprimir')->assertSee('Imprimir boleta')->assertSee($slipUrl);
+        $this->get(route('admin.leave.show', $request->id))->assertOk()->assertSee($slipUrl);
+        $slip = $this->get($slipUrl)->assertOk()
+            ->assertHeader('Content-Type', 'application/pdf')
+            ->assertHeader('Content-Disposition', 'inline; filename=boleta-vacacion-'.$request->id.'.pdf');
+        $this->assertStringStartsWith('%PDF-', $slip->getContent());
         $this->post($url, ['state' => 'approved'])->assertSessionHasErrors('state');
         $this->assertSame(1, DB::table('vacation_ledger')->where('request_id', $request->id)->count());
+        $this->get('/admin/leave/vacation-history?'.http_build_query([
+            'employee' => $payload['employee_id'],
+            'branch' => $request->branch_id,
+        ]))->assertOk()->assertSee($request->request_no)->assertSee('-1,00')
+            ->assertViewHas('requests', fn ($requests) => $requests->total() === 1)
+            ->assertViewHas('movements', fn ($movements) => $movements->total() === 2);
+        $this->get('/admin/leave/vacation-history?to=2026-01-01')->assertOk()
+            ->assertViewHas('requests', fn ($requests) => $requests->total() === 0)
+            ->assertViewHas('movements', fn ($movements) => $movements->total() === 1);
         $this->get('/admin/payroll')->assertForbidden();
         $this->get('/admin/employees/create')->assertForbidden();
+
+        $this->actingAs(User::factory()->create())->get($slipUrl)->assertForbidden();
+        DB::table('companies')->insert(['code' => 'OTHER', 'legal_name' => 'Otra empresa']);
+        config(['workforce.company_code' => 'OTHER']);
+        $this->actingAs($actor)->get($slipUrl)->assertNotFound();
     }
 
     public function test_denied_and_non_vacation_requests_do_not_charge_balance(): void
@@ -54,6 +79,8 @@ class LeaveWorkflowTest extends TestCase
             $id = DB::table('leave_requests')->max('id');
             $this->actingAs($approver)->post("/admin/leave/{$id}/decision", ['state' => $state])->assertSessionHasNoErrors();
             $this->assertDatabaseHas('leave_requests', ['id' => $id, 'state' => $state]);
+            $this->get(route('admin.leave.vacation-slip', $id))->assertNotFound();
+            $this->get(route('admin.leave.show', $id))->assertDontSee('Imprimir boleta');
         }
         $this->assertDatabaseCount('vacation_ledger', 0);
         $this->assertSame(5, DB::table('leave_requests')->distinct()->count('request_no'));
@@ -99,9 +126,9 @@ class LeaveWorkflowTest extends TestCase
         $this->post('/admin/leave', $payload)->assertSessionHasNoErrors();
         $b = DB::table('leave_requests')->max('id');
         $this->actingAs($approver)->post('/admin/leave/'.$a.'/decision', ['state' => 'approved'])->assertSessionHasNoErrors();
-        $this->post('/admin/leave/'.$b.'/decision', ['state' => 'approved'])->assertSessionHasErrors('state');
-        $this->assertEquals(0.5, DB::table('vacation_ledger')->sum('delta_days'));
-        $this->assertDatabaseHas('leave_requests', ['id' => $b, 'state' => 'requested']);
+        $this->post('/admin/leave/'.$b.'/decision', ['state' => 'approved'])->assertSessionHasNoErrors();
+        $this->assertEquals(-1.0, DB::table('vacation_ledger')->sum('delta_days'));
+        $this->assertDatabaseHas('leave_requests', ['id' => $b, 'state' => 'approved']);
     }
 
     public function test_other_branch_holiday_and_later_calendar_edits_do_not_change_request(): void

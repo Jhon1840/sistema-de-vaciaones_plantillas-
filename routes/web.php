@@ -1,29 +1,41 @@
 <?php
 
 use App\Http\Controllers\Admin\AccessController;
+use App\Http\Controllers\Admin\AttendanceController;
 use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\EmployeeImportController;
 use App\Http\Controllers\Admin\LeaveRequestController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
+use App\Http\Controllers\Admin\VacationHistoryController;
+use App\Http\Middleware\EnsureActiveUser;
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'Welcome')->name('home');
+Route::view('/', 'welcome')->name('home');
 
-Route::middleware(['auth', 'verified'])->group(function () {
-    Route::inertia('dashboard', 'Dashboard')->name('dashboard');
+Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->group(function () {
+    Route::redirect('dashboard', '/admin')->name('dashboard');
 });
 
-Route::middleware(['auth', 'verified'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin')->name('admin.')->group(function () {
+    Route::get('attendance', [AttendanceController::class, 'index'])->can('attendance.view')->name('attendance.index');
+    Route::post('attendance', [AttendanceController::class, 'store'])->can('attendance.view')->can('attendance.import')->name('attendance.store');
+    Route::get('attendance/days/{day}/edit', [AttendanceController::class, 'edit'])->whereNumber('day')
+        ->can('attendance.view')->can('attendance.edit')->name('attendance.days.edit');
+    Route::put('attendance/days/{day}', [AttendanceController::class, 'update'])->whereNumber('day')
+        ->can('attendance.view')->can('attendance.edit')->name('attendance.days.update');
     Route::get('leave', [LeaveRequestController::class, 'index'])->can('leave.view')->name('leave.index');
+    Route::get('leave/vacation-history', VacationHistoryController::class)->can('leave.view')->name('leave.vacation-history');
     Route::get('leave/create', [LeaveRequestController::class, 'create'])->can('leave.create')->name('leave.create');
     Route::get('leave/employees', [LeaveRequestController::class, 'employees'])->can('leave.create')->name('leave.employees');
     Route::get('leave/preview', [LeaveRequestController::class, 'preview'])->can('leave.create')->name('leave.preview');
     Route::post('leave', [LeaveRequestController::class, 'store'])->can('leave.create')->name('leave.store');
     Route::get('leave/{id}', [LeaveRequestController::class, 'show'])->whereNumber('id')->can('leave.view')->name('leave.show');
+    Route::get('leave/{id}/vacation-slip', [LeaveRequestController::class, 'vacationSlip'])->whereNumber('id')->can('leave.view')->name('leave.vacation-slip');
     Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
     Route::post('payroll/{period}/close', [MonthlyPayrollController::class, 'close'])->whereNumber('period')->can('payroll.close')->name('payroll.close');
+    Route::get('payroll/{run}', [MonthlyPayrollController::class, 'show'])->whereNumber('run')->can('payroll.view')->can('payroll.report')->name('payroll.show');
     Route::get('payroll/{run}/report', [MonthlyPayrollController::class, 'report'])->whereNumber('run')->can('payroll.report')->name('payroll.report');
     Route::middleware('can:employees.import')->group(function () {
         Route::get('employees/import', [EmployeeImportController::class, 'index'])->name('employees.import');

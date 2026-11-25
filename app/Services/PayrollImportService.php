@@ -58,7 +58,7 @@ class PayrollImportService
     /**
      * The calling import adapter must authorize the actor and stage all validated rows before confirmation.
      *
-     * @param array<int, array{employee_id:int, source_row_id:int, currency?:string, historical?:array<string, string|null>, snapshot?:array<string, mixed>, lines?:array<int, array{concept_id:int, concept_rule_id?:int|null, concept_code_snapshot:string, concept_label_snapshot:string, quantity?:string, unit_rate?:string|null, amount:string, source_type?:string|null, source_id?:int|null}>}> $rows
+     * @param  array<int, array{employee_id:int, source_row_id:int, currency?:string, historical?:array<string, string|null>, snapshot?:array<string, mixed>, lines?:array<int, array{concept_id:int, concept_rule_id?:int|null, concept_code_snapshot:string, concept_label_snapshot:string, quantity?:string, unit_rate?:string|null, amount:string, source_type?:string|null, source_id?:int|null}>}>  $rows
      */
     public function confirm(int $batchId, int $periodId, int $actorUserId, array $rows, array $calculationConfig = []): int
     {

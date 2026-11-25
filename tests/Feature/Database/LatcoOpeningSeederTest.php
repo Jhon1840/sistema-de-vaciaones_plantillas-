@@ -44,11 +44,19 @@ class LatcoOpeningSeederTest extends TestCase
         $this->writeWorkbooks(withCachedResult: true);
         $seeder = new LatcoOpeningSeeder;
         $seeder->loadFrom($this->workbooks);
+
+        $this->assertDatabaseCount('employee_profiles', 3);
+        $employee = DB::table('employees')->where('employee_code', '009')->first();
+        $edited = DB::table('employees')->where('employee_code', '043')->value('id');
+        DB::table('employee_profiles')->where('employee_id', $employee->id)->delete();
+        DB::table('employee_profiles')->where('employee_id', $edited)->update(['phone' => '555']);
+
         $seeder->loadFrom($this->workbooks);
 
         $this->assertDatabaseCount('employees', 3);
         $this->assertDatabaseCount('branches', 5);
         $this->assertDatabaseCount('employee_opening_roster', 3);
+        $this->assertDatabaseCount('employee_profiles', 3);
         $this->assertDatabaseCount('vacation_ledger', 1);
         $this->assertDatabaseHas('employees', [
             'employee_code' => '009', 'first_name' => 'ALEX', 'first_surname' => 'REYES',
@@ -58,10 +66,13 @@ class LatcoOpeningSeederTest extends TestCase
             'employee_code' => '043', 'identity_document' => '1111111', 'hire_date' => '2021-02-03',
         ]);
         $this->assertDatabaseHas('employees', ['employee_code' => '075', 'hire_date' => null, 'seniority_date' => null]);
-        $employee = DB::table('employees')->where('employee_code', '009')->first();
         $this->assertDatabaseHas('employee_opening_roster', [
             'employee_id' => $employee->id, 'full_name' => 'REYES TORRES ALEX LUIS', 'reported_salary' => 1234.5,
         ]);
+        $this->assertDatabaseHas('employee_profiles', [
+            'employee_id' => $employee->id, 'full_name' => 'REYES TORRES ALEX LUIS', 'reported_salary' => 1234.5,
+        ]);
+        $this->assertDatabaseHas('employee_profiles', ['employee_id' => $edited, 'phone' => '555']);
         $this->assertDatabaseHas('vacation_ledger', [
             'employee_id' => $employee->id, 'entry_type' => 'OPENING_BALANCE', 'delta_days' => -2.5,
         ]);

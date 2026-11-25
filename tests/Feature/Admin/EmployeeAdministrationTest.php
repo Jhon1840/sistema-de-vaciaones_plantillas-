@@ -20,7 +20,7 @@ class EmployeeAdministrationTest extends TestCase
             'company_id' => $foreign, 'employee_code' => 'FOREIGN', 'document_type' => 'CI',
             'first_name' => 'Other', 'first_surname' => 'Employee', 'status' => 'ACTIVE',
         ]);
-        $this->actingAs($this->administrativeUser())->withoutVite();
+        $this->actingAs($this->administrativeUser());
         $before = DB::table('employees')->orderBy('id')->get()->toJson();
 
         $this->get("/admin/employees/{$id}")->assertNotFound();
@@ -75,7 +75,7 @@ class EmployeeAdministrationTest extends TestCase
         ])->assertSessionHasNoErrors()->assertRedirect();
 
         $id = DB::table('employees')->where('employee_code', '007')->value('id');
-        $this->withoutVite()->get("/admin/employees/{$id}")->assertOk();
+        $this->get("/admin/employees/{$id}")->assertOk();
         $this->assertDatabaseCount('audit_logs', 1);
         $this->put("/admin/employees/{$id}", [
             'employee_code' => '008', 'full_name' => 'REYES TORRES ANA',
@@ -113,7 +113,7 @@ class EmployeeAdministrationTest extends TestCase
             'status' => 'ACTIVE', 'identity_document' => 'CONFIDENTIAL',
         ])->assertSessionHasNoErrors();
         $id = DB::table('employees')->where('employee_code', '007')->value('id');
-        $this->withoutVite()->actingAs($viewer)->get("/admin/employees/{$id}")
+        $this->actingAs($viewer)->get("/admin/employees/{$id}")
             ->assertOk()->assertDontSee('CONFIDENTIAL');
         $this->put("/admin/employees/{$id}", ['full_name' => 'REYES TORRES ANA', 'status' => 'ACTIVE', 'identity_document' => 'NO'])
             ->assertForbidden();

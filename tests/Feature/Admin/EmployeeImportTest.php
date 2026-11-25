@@ -9,7 +9,6 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
-use Inertia\Testing\AssertableInertia as Assert;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\TestCase;
@@ -21,7 +20,6 @@ class EmployeeImportTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->withoutVite();
     }
 
     public function test_non_admin_cannot_open_employee_import_page(): void
@@ -50,9 +48,8 @@ class EmployeeImportTest extends TestCase
         $this->actingAs($admin)
             ->get('/admin/employees/import')
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page
-                ->component('admin/EmployeesImport')
-                ->missing('companies'));
+            ->assertViewIs('admin.employees-import')
+            ->assertViewMissing('companies');
     }
 
     public function test_admin_can_download_template(): void

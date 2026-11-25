@@ -7,6 +7,12 @@ storage/framework/cache/*
 storage/framework/sessions/*
 storage/framework/views/*
 public/build
+public/css/filament
+public/css/app/workforce.css
+public/js/filament
+public/fonts/filament
 resources/excel/*.xlsx
+resources/UI
+resources/formatos/vaciones_boleta.pdf
 odd
 *.dbml

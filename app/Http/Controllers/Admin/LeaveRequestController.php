@@ -7,17 +7,19 @@ use App\Services\AdminAccess;
 use App\Services\AdminAudit;
 use App\Services\LeaveCalendar;
 use App\Services\OperatingCompany;
+use App\Services\VacationSlip;
 use Carbon\CarbonImmutable;
+use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use Inertia\Inertia;
-use Inertia\Response;
+use Symfony\Component\HttpFoundation\HeaderUtils;
 
 final class LeaveRequestController extends Controller
 {
@@ -25,7 +27,7 @@ final class LeaveRequestController extends Controller
 
     public function __construct(private OperatingCompany $company, private LeaveCalendar $calendar, private AdminAudit $audit) {}
 
-    public function index(Request $request): Response
+    public function index(Request $request): View
     {
         $company = $this->company->id();
         $filters = $request->validate([
@@ -44,9 +46,9 @@ final class LeaveRequestController extends Controller
                 ->orWhere('e.employee_code', 'ilike', $needle)->orWhere('r.request_no', 'ilike', $needle));
         }
 
-        return Inertia::render('admin/leave/Index', [
+        return view('admin.leave.index', [
             'requests' => $query->orderByDesc('r.id')->paginate(20, [
-                'r.id', 'r.request_no', 'r.employee_name', 'r.branch_name', 't.name as type_name', 'reason.name as reason_name', 'r.state', 'r.submitted_at', 'r.requested_days',
+                'r.id', 'r.request_no', 'r.employee_name', 'r.branch_name', 't.name as type_name', 't.code as type_code', 'reason.name as reason_name', 'r.state', 'r.submitted_at', 'r.requested_days',
             ])->withQueryString(),
             'branches' => DB::table('branches')->where('company_id', $company)->orderBy('name')->get(['id', 'name']),
             'types' => $this->types($company), 'filters' => $filters,
@@ -54,9 +56,9 @@ final class LeaveRequestController extends Controller
         ]);
     }
 
-    public function create(): Response
+    public function create(): View
     {
-        return Inertia::render('admin/leave/Create', [
+        return view('admin.leave.create', [
             'types' => $this->types($this->company->id()),
             'approvers' => $this->approvers()->orderBy('u.name')->get(['u.id', 'u.name']),
             'today' => now(self::ZONE)->toDateString(),
@@ -133,7 +135,7 @@ final class LeaveRequestController extends Controller
         return to_route('admin.leave.show', $id)->with('success', 'Solicitud registrada.');
     }
 
-    public function show(Request $request, int $id): Response
+    public function show(Request $request, int $id): View
     {
         $record = $this->requests($this->company->id())
             ->leftJoin('leave_reasons as reason', 'reason.id', '=', 'r.reason_id')
@@ -142,17 +144,38 @@ final class LeaveRequestController extends Controller
                 'r.id', 'r.request_no', 'r.employee_name', 'r.position_name', 'r.area_name', 'r.branch_name',
                 'r.approver_user_id', 'r.state', 'r.submitted_at', 'r.requested_days', 'r.start_date', 'r.end_date',
                 'r.start_time', 'r.end_time', 'r.applicant_comment', 'r.approver_comment', 'r.calendar_summary',
-                't.name as type_name', 'reason.name as reason_name', 'approver.name as approver_name',
+                't.name as type_name', 't.code as type_code', 'reason.name as reason_name', 'approver.name as approver_name',
             ]);
         abort_unless($record, 404);
         $summary = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR);
         $allowed = $record->state === 'requested' && $this->canDecide($request, $record);
         unset($record->calendar_summary, $record->approver_user_id);
 
-        return Inertia::render('admin/leave/Show', [
+        return view('admin.leave.show', [
             'request' => [...(array) $record, 'approver_comment' => $record->state === 'approved' ? $record->approver_comment : null,
                 'days' => $summary['days'], 'missing_years' => $summary['missing_years']],
             'canDecide' => $allowed,
+        ]);
+    }
+
+    public function vacationSlip(Request $request, int $id, VacationSlip $slip): Response
+    {
+        $record = $this->requests($this->company->id())
+            ->join('companies as company', 'company.id', '=', 'e.company_id')
+            ->leftJoin('users as approver', 'approver.id', '=', 'r.approver_user_id')
+            ->where('r.id', $id)->where('r.state', 'approved')->where('t.code', 'vacation')
+            ->first([
+                'r.id', 'r.request_no', 'r.employee_id', 'r.employee_name', 'r.position_name', 'r.area_name', 'r.branch_name',
+                'r.submitted_at', 'r.decided_at', 'r.start_date', 'r.end_date', 'r.requested_days', 'r.applicant_comment',
+                'e.employee_code', 'e.hire_date', 'e.seniority_date', 'approver.name as approver_name',
+                'company.code as company_code', 'company.legal_name as company_name',
+            ]);
+        abort_if($record === null, 404);
+
+        return response($slip->render($record, $request->user()->name), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => HeaderUtils::makeDisposition('inline', "boleta-vacacion-{$id}.pdf"),
+            'Cache-Control' => 'private, no-store',
         ]);
     }
 
@@ -175,11 +198,6 @@ final class LeaveRequestController extends Controller
             if ($input['state'] === 'approved' && $record->type_code === 'vacation') {
                 $employee = DB::table('employees')->where('id', $record->employee_id)->where('company_id', $company)->lockForUpdate()->first(['id']);
                 abort_unless($employee, 404);
-                $balance = DB::table('vacation_ledger')->where('employee_id', $record->employee_id)->sum('delta_days');
-                $missing = (int) round(((float) $record->requested_days - (float) $balance) * 100);
-                if ($missing > 0) {
-                    throw ValidationException::withMessages(['state' => 'Saldo insuficiente. Faltan '.number_format($missing / 100, 2, ',', '.').' días.']);
-                }
                 DB::table('vacation_ledger')->insert([
                     'employee_id' => $record->employee_id, 'request_id' => $id, 'entry_date' => $now->toDateString(), 'recorded_at' => now('UTC'),
                     'entry_type' => 'leave_approved', 'delta_days' => '-'.$record->requested_days, 'source_key' => 'leave-approval:'.$id,

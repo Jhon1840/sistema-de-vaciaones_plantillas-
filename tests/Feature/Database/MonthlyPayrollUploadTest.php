@@ -66,6 +66,7 @@ class MonthlyPayrollUploadTest extends TestCase
     {
         $this->actingAs(User::factory()->create(['active' => true, 'is_admin' => false]));
         $this->post('/admin/payroll')->assertForbidden();
+        $this->get('/admin/payroll/1')->assertForbidden();
         $this->post('/admin/payroll/1/close')->assertForbidden();
         $this->get('/admin/payroll/1/report')->assertForbidden();
         $this->assertDatabaseCount('import_batches', 0);
@@ -113,15 +114,84 @@ class MonthlyPayrollUploadTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
-    private function workbook(string $branch, ?string $secondCi = null): UploadedFile
+    public function test_imports_flat_payroll_by_employee_code_and_downloads_the_identical_workbook(): void
+    {
+        Storage::fake('local');
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
+        $admin = $this->administrativeUser();
+        $employee = DB::table('employees')->insertGetId([
+            'company_id' => $company, 'employee_code' => '009', 'document_type' => 'CI',
+            'identity_document' => 'EMPLOYEE-CI', 'first_name' => 'Ana', 'first_surname' => 'Demo', 'status' => 'ACTIVE',
+        ]);
+        $file = $this->workbook('SCZ', employeeCode: '009');
+        $contents = $file->getContent();
+
+        $this->actingAs($admin)->get('/admin/payroll')->assertOk()->assertSee('Importar Excel');
+        $this->post('/admin/payroll', ['period' => '2026-01', 'file' => $file])->assertSessionHasNoErrors();
+
+        $run = DB::table('payroll_runs')->soleValue('id');
+        $this->assertDatabaseCount('employees', 1);
+        $this->assertDatabaseHas('import_batches', ['source_sheet' => 'Hoja1', 'total_rows' => 1]);
+        $this->assertDatabaseHas('import_rows', ['external_key' => '009', 'employee_id' => $employee]);
+        $this->assertDatabaseHas('payroll_items', [
+            'run_id' => $run, 'employee_id' => $employee, 'historical_liquido_pagable' => '10.2500',
+        ]);
+        $this->assertDatabaseHas('import_rows', ['employee_id' => $employee, 'row_data_json->hire_date' => '2020-02-03']);
+
+        $this->get('/admin/payroll')->assertOk()->assertSee('Descargar Excel');
+        $download = $this->get("/admin/payroll/{$run}/report")->assertOk()->assertDownload('monthly.xlsx');
+        $this->assertSame($contents, $download->streamedContent());
+
+        $this->get('/admin/payroll')->assertSee(route('admin.payroll.show', $run));
+        $this->get("/admin/payroll/{$run}")->assertOk()
+            ->assertSee('36 columnas')
+            ->assertSeeInOrder(['OBS.', '2020-02-03', '10.25', 'Nota <privada>', 'TOTALES'])
+            ->assertDontSee('Nota <privada>', false);
+        $this->get("/admin/payroll/{$run}?sheet=Hoja1&branch=SCZ")->assertOk()
+            ->assertSee('1 fila · 36 columnas')
+            ->assertSee('Nota <privada>')
+            ->assertDontSee('TOTALES');
+        $this->get("/admin/payroll/{$run}?sheet=Hoja1&branch=otra")->assertOk()
+            ->assertSee('No hay filas para la sucursal elegida.')
+            ->assertDontSee('Nota <privada>');
+        $this->get("/admin/payroll/{$run}?sheet=Resumen")->assertOk()->assertSee('Datos de otra hoja');
+        $this->get("/admin/payroll/{$run}?sheet=Inexistente")->assertNotFound();
+
+        $viewer = User::factory()->create();
+        $role = DB::table('roles')->insertGetId(['key' => 'payroll-reader', 'name' => 'Consulta de planillas']);
+        DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => 'payroll.view']);
+        DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $viewer->id]);
+        $this->actingAs($viewer)->get('/admin/payroll')->assertOk()->assertDontSee(route('admin.payroll.show', $run));
+        $this->get("/admin/payroll/{$run}")->assertForbidden();
+    }
+
+    private function workbook(string $branch, ?string $secondCi = null, ?string $employeeCode = null): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'payroll-test-');
         try {
             $writer = new Writer;
             $writer->openToFile($path);
-            $writer->getCurrentSheet()->setName('PLANILLA TOTAL');
-            $writer->addRow(Row::fromValues(['', 'Nº', 'SUCURSAL', 'C.I.', '', '', '', 'APELLIDOS Y NOMBRES', '', '', '', '', '', 'FECHA INGRESO']));
-            $writer->addRow(Row::fromValues(['', 1, $branch, '00123-1A', '', '', '', 'PÉREZ DE LA CRUZ ANA', '', '', '', '', '', '03/02/2020']));
+            if ($employeeCode === null) {
+                $writer->getCurrentSheet()->setName('PLANILLA TOTAL');
+                $writer->addRow(Row::fromValues(['', 'Nº', 'SUCURSAL', 'C.I.', '', '', '', 'APELLIDOS Y NOMBRES', '', '', '', '', '', 'FECHA INGRESO']));
+                $writer->addRow(Row::fromValues(['', 1, $branch, '00123-1A', '', '', '', 'PÉREZ DE LA CRUZ ANA', '', '', '', '', '', '03/02/2020']));
+            } else {
+                $writer->getCurrentSheet()->setName('Hoja1');
+                $header = array_replace(array_fill(0, 36, ''), [
+                    0 => 'Nº', 1 => 'CODIGO DE EMPLEADO', 2 => 'ANTICIPO', 3 => 'SUCURSAL', 4 => 'C.I.',
+                    8 => 'APELLIDOS Y NOMBRES', 14 => 'FECHA INGRESO', 34 => 'LIQUIDO PAGABLE', 35 => 'OBS.',
+                ]);
+                $writer->addRow(Row::fromValues($header));
+                $row = array_replace(array_fill(0, 36, ''), [
+                    0 => 1, 1 => $employeeCode, 3 => $branch, 4 => 'PAYROLL-CI', 8 => 'DEMO ANA',
+                    14 => 43864, 34 => 10.25, 35 => 'Nota <privada>',
+                ]);
+                $writer->addRow(Row::fromValues($row));
+                $writer->addRow(Row::fromValues(['TOTALES']));
+                $writer->addNewSheetAndMakeItCurrent()->setName('Resumen');
+                $writer->addRow(Row::fromValues(['Datos de otra hoja']));
+            }
             if ($secondCi !== null) {
                 $writer->addRow(Row::fromValues(['', 2, $branch, $secondCi, '', '', '', 'OTRO EMPLEADO', '', '', '', '', '', '03/02/2020']));
             }

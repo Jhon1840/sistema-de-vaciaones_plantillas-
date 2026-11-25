@@ -1,58 +1,73 @@
-# Repsol HR application foundation
+# Gestión de Personal
 
-This repository starts the Laravel 13 Vue starter kit in Docker with PostgreSQL 18. The supplied DBML remains the schema source; generated Laravel migrations implement its 65-table schema while preserving the starter-kit `users` table and authentication fields.
+Sistema en Laravel 13 y Filament 4 con PostgreSQL 18. El DBML de origen y sus migraciones se conservan.
 
-## Quick start
+## Desarrollo con Podman en Windows
 
-1. Copy `.env.example` to `.env`.
-2. Build the PHP 8.4 and Node 22 images and start PostgreSQL:
-
-   ```powershell
-   docker compose build
-   docker compose up -d db
-   ```
-
-   If port 8000 is occupied, set `APP_PORT` in `.env` (for example, `APP_PORT=8013`).
-
-3. Generate the local application key in the host `.env` file:
+1. Comprueba que Podman y su proveedor de Compose estén disponibles. Si la máquina existe y está detenida, ejecuta `podman machine start`.
 
    ```powershell
-   docker compose run --rm --no-deps app php artisan key:generate --show
+   podman machine list
+   podman compose version
    ```
 
-4. Copy the displayed key into `.env` as `APP_KEY=...`, then start the app and apply migrations explicitly:
+2. Crea el archivo local de configuración y construye la aplicación.
 
    ```powershell
-   docker compose up -d app
-   docker compose exec app php artisan migrate
+   Copy-Item .env.example .env
+   podman compose build app
+   podman compose run --rm --no-deps app php artisan key:generate --show
    ```
 
-5. Open [http://localhost:8000](http://localhost:8000). The app is bound to localhost only.
+   Copia la línea que empieza por `base64:` al valor de `APP_KEY` en `.env`. Conserva esa clave cuando conserves la base de datos. Para usar el entorno de demostración, fija `WORKFORCE_COMPANY_CODE=DEMO-IMPORT` en ese archivo. Si el puerto 8000 está ocupado, ajusta `APP_PORT`.
 
-## Services and data
+3. Inicia los servicios y aplica las migraciones.
 
-| Service | Purpose |
-| --- | --- |
-| `app` | Laravel 13, Vue/Inertia, built frontend assets, PHP 8.4 and PostgreSQL client extensions |
-| `db` | PostgreSQL 18 with a health check and named persistent volume at `/var/lib/postgresql` |
+   ```powershell
+   podman compose up -d --wait
+   podman compose exec app php artisan migrate
+   ```
 
-Registration is disabled. Create accounts through trusted administrative tooling; inactive users cannot authenticate. The local database credentials in `.env.example` are development-only.
+4. Si elegiste la demostración, carga los datos sintéticos.
 
-## Leave requests and branch calendar
+   ```powershell
+   podman compose exec app php artisan db:seed --class=WorkforceDemoSeeder
+   ```
 
-After migrating, run `docker compose exec app php artisan db:seed --class=LeaveModuleSeeder` to set up the leave catalog and restricted Talent role. Optionally provide `WORKFORCE_TALENT_EMAIL` and `WORKFORCE_TALENT_PASSWORD` through the app environment to create a dedicated account; rerunning the seeder does not reset its password.
+   Entra en [http://localhost:8000/admin](http://localhost:8000/admin), con el puerto que hayas configurado.
 
-Import the workbook explicitly. The source file is ignored and kept outside the image:
+   | Cuenta local | Correo | Contraseña |
+   | --- | --- | --- |
+   | Administrador | `admin@example.test` | `password` |
+   | Talento Humano | `talento@example.test` | `talento-demo-2026` |
+
+   La semilla de demostración prepara dos empleados, sucursales, saldos iniciales y tipos de licencia. Para una instalación con datos propios, el registro público está deshabilitado y puedes crear el primer administrador con `podman compose exec app php artisan access:bootstrap correo@ejemplo.com --create`.
+
+## Datos, calendario y pruebas
+
+PostgreSQL y los archivos privados de importación tienen volúmenes propios. `podman compose down` detiene el proyecto y conserva los volúmenes.
+
+Para cargar el catálogo de licencias en una empresa operativa existente, ejecuta `podman compose exec app php artisan db:seed --class=LeaveModuleSeeder`. Después de aplicar las migraciones, importa el Excel con la empresa operativa configurada y sus sucursales creadas. La importación vincula el horario semanal y los días no laborables con cada sucursal. `Entrada2` es el regreso del almuerzo. Las jornadas continuas no tienen segundo tramo.
 
 ```powershell
-docker compose cp 'resources/excel/HORARIO Y FERIADOS POR SUCURSAL.xlsx' app:/tmp/leave-calendar.xlsx
-docker compose exec app php artisan leave:calendar-import /tmp/leave-calendar.xlsx
+podman compose cp 'resources/excel/HORARIO Y FERIADOS POR SUCURSAL (1).xlsx' app:/tmp/leave-calendar.xlsx
+podman compose exec app php artisan leave:calendar-import /tmp/leave-calendar.xlsx
 ```
 
-Open `/admin/leave` to register a request or view its day-by-day summary. Only the assigned Talent user can approve or deny it. Approved vacations deduct from the employee's balance, while other leave types never do. A missing holiday year produces a warning; already submitted summaries are not recalculated.
+En `/admin/leave` puedes registrar solicitudes y consultar el resumen por día. Únicamente la cuenta de Talento Humano asignada puede aprobarlas o denegarlas. La aprobación de vacaciones descuenta el saldo del empleado.
 
-Run the test suite against the separate PostgreSQL test database with `docker compose exec app php artisan test`. The database initialization script creates `repsol_test` on first initialization. To stop containers without deleting data, use `docker compose down`. Do not remove the named volume unless you intend to permanently delete local database data.
+## Asistencia mensual
 
-## Scope
+En `/admin/attendance` carga el Excel de marcaciones de un mes completo o indica una fecha de corte. El archivo debe incluir `ID_codEMP` (código de empleado), `Sucursal`, `Marcaciones` y `NvoEstado`. Si el archivo incluye `Tipo`, se usa como clasificación corregida de la marca. Volver a cargar un mes recalcula las jornadas y conserva las correcciones manuales.
 
-The schema generator is deterministic and uses only Python's standard library: `python scripts/generate_schema.py --check` verifies checked-in migrations against the preserved DBML. To regenerate them, run `python scripts/generate_schema.py`. The Docker image runs Wayfinder generation in the PHP stage before the Node asset build. Public registration stays disabled, and stale registration-only links have been removed from the starter pages.
+Importa primero el Excel de horarios y feriados para registrar las tolerancias de ambas entradas. Una entrada dentro de la tolerancia suma cero minutos. Si la supera, se cuentan todos los minutos desde la hora programada. Dos entradas tardías del mismo día cuentan como un solo día tarde. La tabla calcula un día de descuento por cada tres días tarde y permite consultar el detalle diario.
+
+El módulo excluye del conteo de faltas los días no laborables y las licencias aprobadas de día completo. Las marcas incompletas, inconsistencias de CI y jornadas sin horario quedan para revisión. El permiso `attendance.edit` permite corregir una jornada desde el detalle del empleado. Se guarda el usuario y la fecha de la última edición, además de los valores anteriores y posteriores en la auditoría. Los permisos de consulta, edición e importación se administran en Accesos.
+
+```powershell
+podman compose exec app php artisan test
+podman compose exec app composer ci:check
+python scripts/generate_schema.py --check
+```
+
+La inicialización de PostgreSQL crea `repsol_test`. Las pruebas con base de datos exigen esa base y la mantienen separada de `repsol`.

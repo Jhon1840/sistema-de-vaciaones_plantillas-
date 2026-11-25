@@ -1,0 +1,153 @@
+@font-face {
+    font-family: "Sole Repsol Display";
+    src: local("Sole Repsol Display Regular"), local("SoleRepsolDisplay-Regular");
+    font-weight: 400;
+}
+
+@font-face {
+    font-family: "Sole Repsol Display";
+    src: local("Sole Repsol Display Bold"), local("SoleRepsolDisplay-Bold");
+    font-weight: 700;
+}
+
+@font-face {
+    font-family: "Sole Repsol Display";
+    src: local("Sole Repsol Display xBold"), local("SoleRepsolDisplay-xBold");
+    font-weight: 800;
+}
+
+html.fi {
+    color-scheme: light;
+    --font-family: "Sole Repsol Display", "Inter Variable", sans-serif;
+    --latco-night: #0a1a2f;
+    --latco-steel: #3f5c79;
+    --latco-terracotta: #e39b63;
+    --latco-yellow: #f0d98a;
+    --latco-navy-logo: #001737;
+    --latco-logo-surface: #fff;
+    --latco-gradient: linear-gradient(135deg, #e6932a, #c12a3a);
+}
+
+html.fi.dark {
+    color-scheme: dark;
+    --latco-logo-surface: var(--latco-navy-logo);
+}
+
+.fi-panel-workforce.fi-body {
+    background-color: light-dark(var(--gray-50), var(--latco-night));
+}
+
+.fi-panel-workforce .fi-topbar {
+    background-color: var(--latco-logo-surface);
+    background-image: var(--latco-gradient);
+    background-position: bottom;
+    background-repeat: no-repeat;
+    background-size: 100% 3px;
+}
+
+.fi-panel-workforce :is(.fi-sidebar, .fi-sidebar-header) {
+    background-color: var(--latco-navy-logo);
+}
+
+.fi-panel-workforce .fi-sidebar {
+    border-inline-end: 1px solid var(--latco-steel);
+    color: #fff;
+}
+
+.fi-panel-workforce .fi-sidebar-header .fi-logo-light { display: none; }
+.fi-panel-workforce .fi-sidebar-header .fi-logo-dark { display: block; }
+.fi-panel-workforce .fi-sidebar-header .fi-icon-btn { color: #fff; }
+.fi-panel-workforce .fi-sidebar-nav { overscroll-behavior: contain; }
+
+.fi-panel-workforce .fi-sidebar-close-overlay {
+    background-color: color-mix(in srgb, var(--latco-night) 56%, transparent);
+}
+
+.fi-panel-workforce .fi-sidebar-item-btn > .fi-sidebar-item-label { color: var(--gray-100); }
+.fi-panel-workforce .fi-sidebar-item-btn > .fi-icon { color: var(--gray-300); }
+
+.fi-panel-workforce .fi-sidebar-item.fi-active > .fi-sidebar-item-btn {
+    background-color: var(--latco-steel);
+    box-shadow: inset 0 0 0 1px var(--latco-terracotta);
+
+    & > :is(.fi-icon, .fi-sidebar-item-label) { color: var(--latco-yellow); }
+}
+
+.fi-panel-workforce .fi-sidebar-item-btn:focus-visible {
+    background-color: var(--gray-800);
+    outline: 2px solid var(--latco-yellow);
+    outline-offset: -2px;
+}
+
+@media (hover: hover) {
+    .fi-panel-workforce .fi-sidebar-item:not(.fi-active) > .fi-sidebar-item-btn:hover {
+        background-color: var(--gray-800);
+    }
+}
+
+.fi-panel-workforce :is(.fi-header-heading, .workforce-page-heading h1, .fi-section-header-heading) {
+    color: light-dark(var(--latco-night), #fff);
+    font-weight: 800;
+}
+
+.fi-panel-workforce .workforce-dashboard-welcome {
+    background-color: var(--latco-steel);
+    border-inline-start: 4px solid var(--latco-terracotta);
+    color: #fff;
+
+    & .fi-section-header-heading { color: var(--latco-yellow); }
+    & > .fi-section-content-ctn { border-color: rgb(255 255 255 / .24); }
+}
+
+.workforce-dashboard-module .fi-btn { width: 100%; }
+
+.workforce-stack { display: grid; gap: 1.5rem; }
+.workforce-page-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+.workforce-page-heading h1 { font-size: 1.875rem; line-height: 1.2; }
+.workforce-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
+.workforce-field { display: grid; align-content: start; gap: .45rem; font-size: .875rem; font-weight: 500; }
+.workforce-actions { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
+.workforce-vacation-filters { display: grid; gap: .75rem; }
+.workforce-muted { color: light-dark(var(--gray-600), var(--gray-300)); font-size: .875rem; }
+.workforce-notice { border: 1px solid currentColor; border-radius: .5rem; padding: .8rem 1rem; color: light-dark(var(--latco-steel), var(--latco-yellow)); }
+.workforce-error { color: light-dark(#b91c1c, #fca5a5); }
+.workforce-table-wrap { overflow-x: auto; }
+.workforce-table { border-collapse: collapse; width: 100%; font-size: .875rem; }
+.workforce-table :is(th, td) { text-align: start; padding: .75rem; border-bottom: 1px solid light-dark(var(--gray-200), var(--gray-700)); }
+.workforce-table th { font-weight: 600; }
+.workforce-table a:not(.fi-btn), .workforce-link { text-decoration: underline; text-underline-offset: .2em; }
+.workforce-leave-list { min-inline-size: 0; }
+.workforce-leave-table :is(th, td) { padding-inline: .55rem; }
+.workforce-leave-table :is(.workforce-leave-reference, .workforce-leave-state, .workforce-leave-print) { white-space: nowrap; }
+.workforce-leave-state .fi-badge { inline-size: max-content; }
+.workforce-textarea { color: inherit; background: transparent; border: 1px solid light-dark(var(--gray-500), var(--gray-400)); border-radius: .5rem; padding: .5rem .75rem; width: 100%; }
+.workforce-description dt { font-weight: 600; }
+.workforce-description dd { margin-block-start: .25rem; overflow-wrap: anywhere; }
+.workforce-checks { display: grid; gap: .5rem; }
+.workforce-checks label { display: flex; align-items: center; gap: .5rem; }
+.workforce-pagination { margin-block-start: .75rem; }
+.workforce-auth-card { width: min(100%, 26rem); margin: 5vh auto; }
+.workforce-auth-main {
+    min-block-size: 100svh;
+    padding: 1.25rem;
+    background-color: var(--latco-logo-surface);
+    background-image: var(--latco-gradient);
+    background-repeat: no-repeat;
+    background-size: 100% .25rem;
+}
+
+.workforce-auth-brand { display: flex; justify-content: center; margin-block-end: 1rem; }
+.workforce-auth-brand .fi-logo { min-block-size: 7rem; }
+.workforce-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workforce-page { padding-block: 1.5rem 2rem; }
+#leave-employee-selected:empty, #leave-employee-results:empty { display: none; }
+.workforce-payroll-workbook { min-inline-size: 0; }
+.workforce-payroll-scroll { max-block-size: min(70vh, 48rem); overflow: auto; }
+.workforce-payroll-table { border-collapse: separate; border-spacing: 0; }
+.workforce-payroll-table :is(th, td) { white-space: pre-wrap; min-inline-size: 7rem; max-inline-size: 24rem; }
+.workforce-payroll-table :is(thead th, .workforce-payroll-row-number) { position: sticky; background: light-dark(var(--gray-50), var(--gray-800)); }
+.workforce-payroll-table thead th { inset-block-start: 0; z-index: 1; }
+.workforce-payroll-table .workforce-payroll-row-number { inset-inline-start: 0; min-inline-size: 3.5rem; }
+.workforce-payroll-table thead .workforce-payroll-row-number { z-index: 2; }
+.fi-topbar-start:has(.workforce-sidebar-toggle) .fi-topbar-collapse-sidebar-btn-ctn { display: none; }
+.workforce-sidebar-toggle { margin-inline-start: .5rem; flex-shrink: 0; }

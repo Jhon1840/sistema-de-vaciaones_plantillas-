@@ -1,3 +1,5 @@
+name: repsol-filament
+
 services:
   app:
     build: .
@@ -22,8 +24,11 @@ services:
     ports:
       - "127.0.0.1:${APP_PORT:-8000}:8000"
 
+    volumes:
+      - private-files:/var/www/html/storage/app/private
+
   db:
-    image: postgres:18-alpine
+    image: docker.io/library/postgres:18-alpine
     environment:
       POSTGRES_DB: repsol
       POSTGRES_USER: repsol
@@ -32,10 +37,11 @@ services:
       - postgres-data:/var/lib/postgresql
       - ./.docker/initdb:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U repsol -d repsol"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U repsol -d repsol"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
   postgres-data:
+  private-files:

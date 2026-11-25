@@ -18,13 +18,13 @@ final class MonthlyPayrollUpload
 
     public function import(UploadedFile $file, int $companyId, int $actorId, string $month): int
     {
-        $rows = $this->workbook->read($file->getPathname());
+        ['sheet' => $sourceSheet, 'rows' => $rows] = $this->workbook->read($file->getPathname());
         $sourcePath = null;
         $start = CarbonImmutable::createFromFormat('!Y-m', $month, 'America/La_Paz');
         $contents = $file->getContent();
 
         try {
-            return DB::transaction(function () use ($file, $companyId, $actorId, $rows, $start, $contents, &$sourcePath): int {
+            return DB::transaction(function () use ($file, $companyId, $actorId, $rows, $sourceSheet, $start, $contents, &$sourcePath): int {
                 $company = DB::table('companies')->where('active', true)->lockForUpdate()->find($companyId);
                 if (! $company) {
                     $this->reject('La empresa no está disponible.');
@@ -55,17 +55,29 @@ final class MonthlyPayrollUpload
                 $sourcePath = DB::table('import_batches')->where('id', $batchId)->value('storage_path');
                 $employees = DB::table('employees')->where('company_id', $companyId)
                     ->whereRaw('upper(document_type) = ?', ['CI'])
-                    ->get(['id', 'identity_document', 'identity_complement', 'archived_at'])
-                    ->groupBy(fn (object $employee): string => $this->identity($employee->identity_document.($employee->identity_complement ? '-'.$employee->identity_complement : '')));
+                    ->get(['id', 'employee_code', 'identity_document', 'identity_complement', 'archived_at']);
+                $employeesByCode = $employees->keyBy('employee_code');
+                $employeesByDocument = $employees->groupBy(
+                    fn (object $employee): string => $this->identity($employee->identity_document.($employee->identity_complement ? '-'.$employee->identity_complement : '')),
+                );
                 $confirmation = [];
 
                 foreach ($rows as $row) {
                     $ci = $this->identity($row['ci']);
-                    $matches = $employees->get($ci, collect());
-                    if ($matches->count() > 1) {
-                        $this->reject("Fila {$row['row_number']}: el C.I. coincide con más de un empleado.");
+                    $code = $row['employee_code'] ?? null;
+                    if ($code !== null) {
+                        $employee = $employeesByCode->get($code);
+                        if ($employee === null) {
+                            $this->reject("Fila {$row['row_number']}: el código no corresponde a un empleado de la empresa.");
+                        }
+                    } else {
+                        $matches = $employeesByDocument->get($ci, collect());
+                        if ($matches->count() > 1) {
+                            $this->reject("Fila {$row['row_number']}: el C.I. coincide con más de un empleado.");
+                        }
+                        $employee = $matches->first();
                     }
-                    if ($matches->first()?->archived_at !== null) {
+                    if ($employee?->archived_at !== null) {
                         $this->reject("Fila {$row['row_number']}: el empleado está archivado.");
                     }
                     if (mb_strlen($row['ci']) > 60 || mb_strlen($row['branch']) > 150) {
@@ -77,7 +89,7 @@ final class MonthlyPayrollUpload
                         'company_id' => $companyId, 'code' => 'PL-'.substr(hash('sha256', mb_strtoupper($row['branch'])), 0, 24),
                         'name' => $row['branch'],
                     ]);
-                    $employeeId = $matches->first()->id ?? DB::table('employees')->insertGetId([
+                    $employeeId = $employee->id ?? DB::table('employees')->insertGetId([
                         'company_id' => $companyId, 'employee_code' => 'CI-'.substr(hash('sha256', $companyId.':'.$ci), 0, 36),
                         'document_type' => 'CI', 'identity_document' => $row['ci'],
                         'first_name' => mb_substr($row['full_name'], 0, 100), 'first_surname' => '',
@@ -85,7 +97,7 @@ final class MonthlyPayrollUpload
                         'status' => 'ACTIVE', 'created_at' => now(), 'updated_at' => now(),
                     ]);
                     $sourceRowId = DB::table('import_rows')->insertGetId([
-                        'batch_id' => $batchId, 'row_number' => $row['row_number'], 'external_key' => $row['ci'],
+                        'batch_id' => $batchId, 'row_number' => $row['row_number'], 'external_key' => $code ?? $row['ci'],
                         'employee_id' => $employeeId, 'row_data_json' => json_encode($row, JSON_THROW_ON_ERROR),
                         'status' => 'VALIDATED',
                     ]);
@@ -99,7 +111,7 @@ final class MonthlyPayrollUpload
                 }
 
                 DB::table('import_batches')->where('id', $batchId)->update([
-                    'status' => 'VALIDATED', 'source_sheet' => 'PLANILLA TOTAL', 'total_rows' => count($confirmation),
+                    'status' => 'VALIDATED', 'source_sheet' => $sourceSheet, 'total_rows' => count($confirmation),
                 ]);
 
                 return $this->payroll->confirm($batchId, $periodId, $actorId, $confirmation);

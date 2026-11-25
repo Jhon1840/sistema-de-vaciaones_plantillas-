@@ -6,6 +6,7 @@ use App\Services\PayrollImportService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 
 class PayrollImportServiceTest extends TestCase
@@ -75,7 +76,7 @@ class PayrollImportServiceTest extends TestCase
                 ['employee_id' => $otherCompanyEmployee, 'source_row_id' => $otherSourceRowId],
             ]);
             $this->fail('Confirmation should reject a row belonging to another company.');
-        } catch (\Illuminate\Validation\ValidationException) {
+        } catch (ValidationException) {
             $this->assertSame(0, DB::table('payroll_runs')->where('period_id', $periodId)->count());
             $this->assertSame('VALIDATED', DB::table('import_batches')->find($batchId)->status);
             $this->assertSame(0, DB::table('audit_logs')->count());

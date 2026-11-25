@@ -2,12 +2,13 @@
 
 namespace Database\Seeders;
 
-use DateTimeImmutable;
+use App\Services\ExcelDate;
 use DateTimeInterface;
 use DOMDocument;
 use DOMXPath;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\XLSX\Options;
 use OpenSpout\Reader\XLSX\Reader;
@@ -71,6 +72,7 @@ final class LatcoOpeningSeeder extends Seeder
                 if ($existing->count() === count($employees) && $existing->every(
                     fn (object $row): bool => (int) $row->company_id === (int) $company->id && $row->source_fingerprint === $fingerprint
                 )) {
+                    $this->restoreProfiles((int) $company->id, $fingerprint);
                     $this->command?->info('La carga inicial de LATCO ya fue aplicada.');
 
                     return;
@@ -136,7 +138,26 @@ final class LatcoOpeningSeeder extends Seeder
                     ]);
                 }
             }
+
+            $this->restoreProfiles((int) $company->id, $fingerprint);
         });
+    }
+
+    private function restoreProfiles(int $companyId, string $fingerprint): void
+    {
+        if (! Schema::hasTable('employee_profiles')) {
+            return;
+        }
+
+        $columns = ['employee_id', 'branch_id', 'position_id', 'full_name', 'sex', 'phone', 'email', 'address', 'reported_salary'];
+        DB::table('employee_profiles')->insertOrIgnoreUsing(
+            $columns,
+            DB::table('employee_opening_roster as roster')
+                ->join('employees', 'employees.id', '=', 'roster.employee_id')
+                ->where('employees.company_id', $companyId)
+                ->where('roster.source_fingerprint', $fingerprint)
+                ->select(array_map(fn (string $column): string => 'roster.'.$column, $columns)),
+        );
     }
 
     private function catalogId(string $table, array $key, array $values): int
@@ -249,10 +270,8 @@ final class LatcoOpeningSeeder extends Seeder
             return $value->format('Y-m-d');
         }
 
-        if (is_int($value) && $value >= ($uses1904Dates ? 0 : 1) && $value <= 2957003 && ($uses1904Dates || $value !== 60)) {
-            $start = $uses1904Dates ? '1904-01-01' : ($value < 60 ? '1899-12-31' : '1899-12-30');
-
-            return (new DateTimeImmutable($start))->modify("+{$value} days")->format('Y-m-d');
+        if (is_int($value) && ($date = ExcelDate::fromSerial($value, $uses1904Dates)) !== null) {
+            return $date;
         }
 
         throw new RuntimeException("Fecha de Excel inválida en {$location}.");

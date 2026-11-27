@@ -11,6 +11,10 @@
 /storage/pail
 /vendor
 /resources/excel/*.xlsx
+/resources/formatos/**/*.xls
+/resources/formatos/**/*.xlsx
+/resources/formatos/**/*.xlsm
+/resources/formatos/**/*.xlsb
 /resources/formatos/vaciones_boleta.pdf
 .DS_Store
 .env

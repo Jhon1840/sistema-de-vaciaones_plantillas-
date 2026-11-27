@@ -50,19 +50,19 @@ final class MonthlyAttendanceImport
                 $days->whereNull('edited_at')->delete();
             }
 
-            [$rows, $events, $warnings] = $this->saveEvents($path, (int) $monthId, $companyId, $from, $through, $branches);
+            [$rows, $events] = $this->saveEvents($path, (int) $monthId, $companyId, $from, $through, $branches);
             $this->saveDays((int) $monthId, $companyId, $from, $through, $branches);
             DB::table('attendance_months')->where('id', $monthId)->update([
                 'through_date' => $through, 'imported_by' => $actor, 'imported_at' => now(),
-                'source_rows' => $rows, 'stored_events' => $events, 'identity_warnings' => $warnings,
+                'source_rows' => $rows, 'stored_events' => $events, 'identity_warnings' => 0,
             ]);
         });
     }
 
-    /** @return array{int, int, int} */
+    /** @return array{int, int} */
     private function saveEvents(string $path, int $monthId, int $companyId, string $from, string $through, Collection $branches): array
     {
-        $employees = DB::table('employees')->where('company_id', $companyId)->get(['id', 'employee_code', 'identity_document'])->keyBy('employee_code');
+        $employeeIds = DB::table('employees')->where('company_id', $companyId)->pluck('id', 'employee_code');
         $branchKeys = [];
         foreach ($branches as $branch) {
             foreach ([$branch->code, $branch->name] as $alias) {
@@ -71,7 +71,7 @@ final class MonthlyAttendanceImport
         }
 
         $count = $stored = 0;
-        $warnings = $batch = [];
+        $batch = [];
         foreach ($this->workbook->rows($path) as $event) {
             if (++$count > self::MAX_ROWS) {
                 throw ValidationException::withMessages(['file' => 'El archivo supera las 300.000 filas por mes.']);
@@ -83,21 +83,20 @@ final class MonthlyAttendanceImport
             if ($date > $through) {
                 continue;
             }
-            $employee = $employees->get($event['code']);
+            $employeeId = $employeeIds->get($event['code']);
+            if ($employeeId === null) {
+                $this->invalidRow($event['row'], "el código de empleado {$event['code']} (ID_codEMP) no está registrado en la empresa.");
+            }
             $matches = $branchKeys[$event['branch']] ?? [];
-            if ($employee === null || count($matches) !== 1) {
-                $this->invalidRow($event['row'], 'el ID_codEMP o la sucursal no identifica un registro único de la empresa.');
+            if (count($matches) !== 1) {
+                $this->invalidRow($event['row'], 'la columna Sucursal no identifica una ubicación única de la empresa.');
             }
             $branchId = reset($matches);
             $direction = $event['direction'];
-            if ($event['document'] !== '' && $employee->identity_document !== '' && $event['document'] !== trim($employee->identity_document)) {
-                $warnings[$employee->id] = true;
-                $direction = 'review';
-            }
             $batch[] = [
-                'attendance_month_id' => $monthId, 'branch_id' => $branchId, 'employee_id' => $employee->id,
+                'attendance_month_id' => $monthId, 'branch_id' => $branchId, 'employee_id' => $employeeId,
                 'biometric_code_raw' => $event['code'], 'occurred_at' => $event['at'], 'direction' => $direction,
-                'event_fingerprint' => hash('sha256', implode('|', ['month', $monthId, $employee->id, $branchId, $event['at'], $direction])),
+                'event_fingerprint' => hash('sha256', implode('|', ['month', $monthId, $employeeId, $branchId, $event['at'], $direction])),
             ];
             if (count($batch) === 1000) {
                 $stored += DB::table('attendance_events')->insertOrIgnore($batch);
@@ -111,7 +110,7 @@ final class MonthlyAttendanceImport
             throw ValidationException::withMessages(['file' => 'No hay marcaciones para el período y la fecha de corte indicados.']);
         }
 
-        return [$count, $stored, count($warnings)];
+        return [$count, $stored];
     }
 
     private function saveDays(int $monthId, int $companyId, string $from, string $through, Collection $branches): void

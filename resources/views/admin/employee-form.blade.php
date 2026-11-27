@@ -30,9 +30,10 @@
             @can('employees.sensitive.update')
                 <fieldset class="workforce-grid">
                     <legend>Datos sensibles</legend>
-                    @foreach (['identity_document' => 'C.I.', 'identity_complement' => 'Complemento', 'phone' => 'Teléfono', 'email' => 'Correo', 'address' => 'Dirección', 'reported_salary' => 'Salario reportado'] as $field => $label)
+                    @foreach (['identity_document' => 'C.I.', 'identity_complement' => 'Complemento', 'phone' => 'Teléfono', 'email' => 'Correo', 'address' => 'Dirección', 'reported_salary' => 'Salario reportado', 'advance_flag' => 'Tipo de anticipo', 'default_advance' => 'Importe habitual del anticipo'] as $field => $label)
                         @if (!$editing || array_key_exists($field, $employee))
-                            <x-workforce.input :label="$label" :name="$field" :value="old($field, $employee[$field] ?? '')" />
+                            <x-workforce.input :label="$label" :name="$field" :value="old($field, $employee[$field] ?? '')"
+                                :placeholder="$field === 'advance_flag' && $openingAdvanceFlag !== null ? $openingAdvanceFlag . ' (carga inicial)' : null" />
                         @else
                             <label class="workforce-field">
                                 <span>{{ $label }}</span>

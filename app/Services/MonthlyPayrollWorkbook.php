@@ -6,6 +6,7 @@ use DateTimeImmutable;
 use DateTimeInterface;
 use Illuminate\Validation\ValidationException;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
+use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\XLSX\Options;
 use OpenSpout\Reader\XLSX\Reader;
 use Throwable;
@@ -34,7 +35,7 @@ final class MonthlyPayrollWorkbook
         31 => 'anticipo_sueldo', 32 => 'total_descuentos', 33 => 'liquido_pagable',
     ];
 
-    /** @return array{sheet: string, rows: list<array{row_number: int, employee_code?: string, branch: string, ci: string, full_name: string, hire_date: string, historical: array<string, string|null>}>} */
+    /** @return array{sheet: string, rows: list<array{row_number: int, employee_code?: string, advance_flag?: string|null, branch: string, ci: string, full_name: string, hire_date: string, nationality: ?string, date_of_birth: ?string, historical: array<string, string|null>, cells?: array<string, string>}>} */
     public function read(string $path): array
     {
         $options = new Options;
@@ -48,12 +49,17 @@ final class MonthlyPayrollWorkbook
             foreach ($reader->getSheetIterator() as $sheet) {
                 $legacySheet = mb_strtoupper(trim($sheet->getName())) === 'PLANILLA TOTAL';
                 $offset = null;
+                $hasAdvanceFlag = false;
+                $hasNationality = $hasBirthDate = false;
                 $rows = [];
                 $seen = [];
                 foreach ($sheet->getRowIterator() as $number => $row) {
                     $cells = $row->toArray();
                     if ($offset === null) {
                         $offset = $this->headerOffset($cells, $legacySheet);
+                        $hasAdvanceFlag = $offset === 1 && mb_strtoupper($this->text($cells[2] ?? null)) === 'ANTICIPO';
+                        $hasNationality = $offset !== null && mb_strtoupper($this->text($cells[8 + $offset] ?? null)) === 'NAC.';
+                        $hasBirthDate = $offset !== null && mb_strtoupper($this->text($cells[9 + $offset] ?? null)) === 'FECHA DE NACIM.';
 
                         continue;
                     }
@@ -98,10 +104,20 @@ final class MonthlyPayrollWorkbook
                             $this->fail("Fila {$number}: hay un importe inválido en la planilla.");
                         }
                     }
+                    $advanceFlag = $hasAdvanceFlag ? $this->text($cells[2] ?? null) : '';
+                    $nationality = $hasNationality ? $this->text($cells[8 + $offset] ?? null) : '';
+                    $birthCell = $hasBirthDate ? ($cells[9 + $offset] ?? null) : null;
+                    $birthDate = $this->date($birthCell, $options->SHOULD_USE_1904_DATES);
+                    if (mb_strlen($nationality) > 100 || ($birthCell !== null && $birthCell !== '' && $birthDate === null)) {
+                        $this->fail("Fila {$number}: revise la nacionalidad y la fecha de nacimiento.");
+                    }
                     $rows[] = [
                         'row_number' => (int) $number, 'branch' => $branch, 'ci' => $ci, 'full_name' => $name,
                         'hire_date' => $hireDate, 'historical' => $historical,
+                        'nationality' => $nationality === '' ? null : $nationality, 'date_of_birth' => $birthDate,
                         ...($code === null ? [] : ['employee_code' => $code]),
+                        ...($hasAdvanceFlag ? ['advance_flag' => $advanceFlag === '' ? null : $advanceFlag] : []),
+                        ...($hasAdvanceFlag ? ['cells' => $this->openingCells($row, $options->SHOULD_USE_1904_DATES)] : []),
                     ];
                 }
 
@@ -127,6 +143,28 @@ final class MonthlyPayrollWorkbook
                 $reader->close();
             }
         }
+    }
+
+    /** @return array<string, string> */
+    private function openingCells(Row $row, bool $uses1904Dates): array
+    {
+        $cells = [];
+        foreach (array_keys(GeneratedPayrollWorkbook::COLUMNS) as $index => $key) {
+            $cell = $row->getCellAtIndex($index);
+            $value = $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell?->getValue();
+            $type = GeneratedPayrollWorkbook::cellInputType($key);
+            $value = match (true) {
+                $type === 'date' => $this->date($value, $uses1904Dates),
+                $key === 'seniority_percent' && is_numeric($value) => rtrim(rtrim(number_format((float) $value * 100, 4, '.', ''), '0'), '.'),
+                $type === 'number' && is_numeric($value) => number_format((float) $value, $key === 'number' ? 0 : 2, '.', ''),
+                default => $this->text($value),
+            };
+            if ($value !== null && $value !== '') {
+                $cells[$key] = $value;
+            }
+        }
+
+        return $cells;
     }
 
     /** @param array<int, mixed> $cells */

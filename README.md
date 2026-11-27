@@ -43,6 +43,19 @@ Sistema en Laravel 13 y Filament 4 con PostgreSQL 18. El DBML de origen y sus mi
 
    La semilla de demostración prepara dos empleados, sucursales, saldos iniciales y tipos de licencia. Para una instalación con datos propios, el registro público está deshabilitado y puedes crear el primer administrador con `podman compose exec app php artisan access:bootstrap correo@ejemplo.com --create`.
 
+## Carga inicial de LATCO en producción
+
+Monta estos Excel de forma privada y de solo lectura en `resources/excel` antes de ejecutar `php artisan migrate --force`:
+
+- `EMPLEADOS LATCO.xlsx`
+- `Saldo de vacaciones.xlsx`
+- `PLANILLA DE SUELDOS DATA PLANA (1).xlsx`
+- `HORARIO Y FERIADOS POR SUCURSAL.xlsx`
+
+Con `APP_ENV=production`, `APP_DEBUG=false` y `WORKFORCE_COMPANY_CODE=LATCO`, las migraciones cargan el padrón, los saldos de apertura, el calendario por sucursal, el historial cerrado de octubre de 2026 y la base de noviembre. Conserva `storage/app/private` en almacenamiento persistente para poder descargar el Excel de octubre.
+
+El archivo `compose.yaml` está configurado para desarrollo local. En producción, usa las credenciales, la clave de aplicación y el almacenamiento del despliegue. Crea el primer administrador con `php artisan access:bootstrap correo@ejemplo.com --create`.
+
 ## Datos, calendario y pruebas
 
 PostgreSQL y los archivos privados de importación tienen volúmenes propios. `podman compose down` detiene el proyecto y conserva los volúmenes.
@@ -58,7 +71,7 @@ En `/admin/leave` puedes registrar solicitudes y consultar el resumen por día. 
 
 ## Asistencia mensual
 
-En `/admin/attendance` carga el Excel de marcaciones de un mes completo o indica una fecha de corte. El archivo debe incluir `ID_codEMP` (código de empleado), `Sucursal`, `Marcaciones` y `NvoEstado`. Si el archivo incluye `Tipo`, se usa como clasificación corregida de la marca. Volver a cargar un mes recalcula las jornadas y conserva las correcciones manuales.
+En `/admin/attendance` carga el Excel de marcaciones de un mes completo o indica una fecha de corte. El archivo debe incluir `ID_codEMP` (código de empleado), `Sucursal`, `Marcaciones` y `NvoEstado`. La vinculación con la ficha del empleado usa únicamente `ID_codEMP`. La columna `CI` puede quedar vacía u omitirse. Si el archivo incluye `Tipo`, se usa como clasificación corregida de la marca. Volver a cargar un mes recalcula las jornadas y conserva las correcciones manuales.
 
 Importa primero el Excel de horarios y feriados para registrar las tolerancias de ambas entradas. Una entrada dentro de la tolerancia suma cero minutos. Si la supera, se cuentan todos los minutos desde la hora programada. Dos entradas tardías del mismo día cuentan como un solo día tarde. La tabla calcula un día de descuento por cada tres días tarde y permite consultar el detalle diario.
 
@@ -71,3 +84,11 @@ python scripts/generate_schema.py --check
 ```
 
 La inicialización de PostgreSQL crea `repsol_test`. Las pruebas con base de datos exigen esa base y la mantienen separada de `repsol`.
+
+## Planillas mensuales
+
+En `/admin/payroll`, la empresa usa una sola carga inicial de planillas. La carga existente se conserva como historial. Cada mes se calcula desde las fichas de empleados, la asistencia y las novedades registradas. Configura la antigüedad y el perfil AFP de cada empleado, y registra el RC-IVA y los demás ajustes del mes con `payroll.edit`.
+
+En la grilla abierta se puede editar cada celda para ese mes. Al borrar el ajuste vuelve el valor calculado o el dato de la ficha. El AFP provisional usa la tasa base de 12,71 % y los tramos del Excel hasta que se confirma el perfil o se registra el importe. Desde la ficha del empleado se configura el tipo de anticipo y su importe habitual. La planilla permite ajustar ambos para el mes.
+
+El permiso `payroll.close` habilita el cierre del mes actual y, hasta el día 5 inclusive en hora de Bolivia, el del mes anterior. Filament muestra la cobertura de asistencia y pide confirmación antes de fijar los importes. Cada fila de la lista de meses abre su grilla a pantalla completa. El permiso `payroll.report` habilita la descarga en Excel.

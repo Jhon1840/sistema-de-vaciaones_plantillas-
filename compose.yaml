@@ -26,6 +26,7 @@ services:
 
     volumes:
       - private-files:/var/www/html/storage/app/private
+      - ./resources/excel:/var/www/html/resources/excel:ro
 
   db:
     image: docker.io/library/postgres:18-alpine

@@ -12,5 +12,6 @@ return [
         'archived_at' => 'Archivado', 'full_name' => 'Nombre', 'sex' => 'Sexo', 'branch_id' => 'Sucursal',
         'position_id' => 'Cargo', 'phone' => 'Teléfono', 'email' => 'Correo', 'address' => 'Dirección',
         'reported_salary' => 'Salario reportado', 'balance' => 'Saldo', 'reason' => 'Motivo',
+        'advance_flag' => 'Tipo de anticipo', 'default_advance' => 'Importe habitual del anticipo',
     ],
 ];

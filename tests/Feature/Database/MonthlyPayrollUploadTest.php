@@ -2,11 +2,14 @@
 
 namespace Tests\Feature\Database;
 
+use App\Livewire\MonthlyPayroll;
 use App\Models\User;
+use App\Services\MonthlyPayrollPeriod;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\TestCase;
@@ -15,7 +18,7 @@ class MonthlyPayrollUploadTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_monthly_upload_reuses_ci_and_preserves_branch_and_entry_date(): void
+    public function test_initial_upload_sets_employee_and_rejects_a_second_month(): void
     {
         Storage::fake('local');
         DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Test company']);
@@ -23,23 +26,23 @@ class MonthlyPayrollUploadTest extends TestCase
         $admin = $this->administrativeUser();
         $this->actingAs($admin);
 
-        foreach ([1 => 'SCZ', 2 => 'LPZ'] as $month => $branch) {
-            $file = $this->workbook($branch);
-            $this->post('/admin/payroll', [
-                'period' => "2026-0{$month}", 'file' => $file,
-            ])->assertSessionHasNoErrors()->assertRedirect('/admin/payroll');
-        }
+        $this->post('/admin/payroll', [
+            'period' => '2026-01', 'file' => $this->workbook('SCZ'),
+        ])->assertSessionHasNoErrors()->assertRedirect('/admin/payroll');
+        $this->post('/admin/payroll', [
+            'period' => '2026-02', 'file' => $this->workbook('LPZ'),
+        ])->assertSessionHasErrors('file');
 
         $this->assertDatabaseCount('employees', 1);
         $this->assertDatabaseHas('employees', [
             'identity_document' => '00123-1A', 'hire_date' => '2020-02-03', 'seniority_date' => '2020-02-03',
         ]);
-        $this->assertDatabaseCount('branches', 2);
-        $this->assertDatabaseCount('payroll_items', 2);
-        $this->assertDatabaseCount('import_batches', 2);
+        $this->assertDatabaseCount('branches', 1);
+        $this->assertDatabaseCount('payroll_items', 1);
+        $this->assertDatabaseCount('import_batches', 1);
         $snapshots = DB::table('payroll_items')->orderBy('id')->pluck('snapshot_json')
             ->map(fn (string $value) => json_decode($value, true, flags: JSON_THROW_ON_ERROR));
-        $this->assertSame(['SCZ', 'LPZ'], $snapshots->pluck('branch')->all());
+        $this->assertSame(['SCZ'], $snapshots->pluck('branch')->all());
         $this->assertSame('PÉREZ DE LA CRUZ ANA', $snapshots[0]['full_name']);
         foreach (DB::table('import_batches')->pluck('storage_path') as $path) {
             Storage::disk('local')->assertExists($path);
@@ -62,12 +65,53 @@ class MonthlyPayrollUploadTest extends TestCase
         $this->assertDatabaseMissing('payroll_periods', ['company_id' => $otherCompany]);
     }
 
+    public function test_first_flat_workbook_can_create_an_employee_with_a_branch(): void
+    {
+        Storage::fake('local');
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        config(['workforce.company_code' => 'LATCO']);
+        $this->travelTo(now(MonthlyPayrollPeriod::ZONE)->setDate(2026, 1, 27));
+        $admin = $this->administrativeUser();
+        $this->actingAs($admin)->post('/admin/payroll', [
+            'period' => '2026-01', 'file' => $this->workbook('SCZ', employeeCode: '009'),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseHas('employees', ['employee_code' => '009', 'hire_date' => '2020-02-03']);
+        $this->assertDatabaseHas('employee_profiles', [
+            'employee_id' => DB::table('employees')->soleValue('id'),
+            'branch_id' => DB::table('branches')->where('name', 'SCZ')->soleValue('id'),
+        ]);
+        $this->assertDatabaseHas('import_rows', ['row_data_json->advance_flag' => 'QUINCENAL']);
+        $this->get('/admin/payroll/month/2026-01')->assertOk()->assertSee('QUINCENAL');
+
+        DB::table('import_rows')->update(['row_data_json' => DB::raw("row_data_json - 'advance_flag'")]);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $cells = $payroll->preview($company, $payroll->start('2026-01'))['rows'][0]['cells'];
+        $this->assertSame('QUINCENAL', $cells['advance_flag']);
+        $this->assertSame('0', $cells['advance']);
+
+        $branch = DB::table('branches')->insertGetId(['company_id' => $company, 'code' => 'LPZ', 'name' => 'La Paz']);
+        $employee = DB::table('employees')->insertGetId([
+            'company_id' => $company, 'employee_code' => '017', 'document_type' => 'CI',
+            'first_name' => 'Empleado con importe', 'first_surname' => '', 'status' => 'ACTIVE', 'hire_date' => '2020-01-01',
+        ]);
+        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'branch_id' => $branch, 'reported_salary' => '3000']);
+        $payroll->saveInputs($company, $payroll->start('2026-01'), $employee, $admin->id, ['advance' => '100']);
+
+        Livewire::test(MonthlyPayroll::class, ['month' => '2026-01'])
+            ->set('advance', 'quincenal')->assertSee('DEMO ANA')->assertDontSee('Empleado con importe')
+            ->set('branch', 'la paz')->assertSee('No hay empleados que coincidan con los filtros.')
+            ->set('advance', 'importe')->assertSee('Empleado con importe')->assertDontSee('DEMO ANA')->assertSee('TOTALES FILTRADOS')
+            ->set('advance', '')->set('branch', '')->assertSee('DEMO ANA')->assertSee('Empleado con importe');
+    }
+
     public function test_unauthorized_user_cannot_upload_download_or_close(): void
     {
         $this->actingAs(User::factory()->create(['active' => true, 'is_admin' => false]));
         $this->post('/admin/payroll')->assertForbidden();
         $this->get('/admin/payroll/1')->assertForbidden();
-        $this->post('/admin/payroll/1/close')->assertForbidden();
+        $this->get('/admin/payroll/month/2026-01')->assertForbidden();
+        $this->get('/admin/payroll/month/2026-01/report')->assertForbidden();
         $this->get('/admin/payroll/1/report')->assertForbidden();
         $this->assertDatabaseCount('import_batches', 0);
     }
@@ -85,12 +129,12 @@ class MonthlyPayrollUploadTest extends TestCase
         $items = DB::table('payroll_items')->orderBy('id')->get()->toJson();
         $paths = Storage::disk('local')->allFiles();
         $this->post('/admin/payroll', $payload)->assertSessionHasErrors([
-            'file' => 'Este archivo ya fue importado en el período seleccionado.',
+            'file' => 'La empresa ya tiene una carga inicial de planillas.',
         ]);
 
         $period = DB::table('payroll_periods')->value('id');
         DB::table('payroll_periods')->where('id', $period)->update(['status' => 'CLOSED']);
-        $this->post('/admin/payroll', $payload)->assertSessionHasErrors(['file' => 'El período ya está cerrado.']);
+        $this->post('/admin/payroll', $payload)->assertSessionHasErrors(['file' => 'La empresa ya tiene una carga inicial de planillas.']);
 
         $this->assertSame($items, DB::table('payroll_items')->orderBy('id')->get()->toJson());
         $this->assertSame($paths, Storage::disk('local')->allFiles());
@@ -152,11 +196,17 @@ class MonthlyPayrollUploadTest extends TestCase
             ->assertSee('1 fila · 36 columnas')
             ->assertSee('Nota <privada>')
             ->assertDontSee('TOTALES');
+        $this->get("/admin/payroll/{$run}?branch=SCZ&advance=quincenal")->assertOk()->assertSee('Nota <privada>');
+        $this->get("/admin/payroll/{$run}?branch=SCZ&advance=importe")->assertOk()->assertSee('Nota <privada>');
         $this->get("/admin/payroll/{$run}?sheet=Hoja1&branch=otra")->assertOk()
             ->assertSee('No hay filas para la sucursal elegida.')
             ->assertDontSee('Nota <privada>');
         $this->get("/admin/payroll/{$run}?sheet=Resumen")->assertOk()->assertSee('Datos de otra hoja');
         $this->get("/admin/payroll/{$run}?sheet=Inexistente")->assertNotFound();
+
+        DB::table('payroll_runs')->where('id', $run)->update(['status' => 'CLOSED']);
+        DB::table('payroll_periods')->where('month', 1)->update(['status' => 'CLOSED']);
+        $this->get('/admin/payroll/month/2026-01')->assertRedirect(route('admin.payroll.show', $run));
 
         $viewer = User::factory()->create();
         $role = DB::table('roles')->insertGetId(['key' => 'payroll-reader', 'name' => 'Consulta de planillas']);
@@ -180,12 +230,12 @@ class MonthlyPayrollUploadTest extends TestCase
                 $writer->getCurrentSheet()->setName('Hoja1');
                 $header = array_replace(array_fill(0, 36, ''), [
                     0 => 'Nº', 1 => 'CODIGO DE EMPLEADO', 2 => 'ANTICIPO', 3 => 'SUCURSAL', 4 => 'C.I.',
-                    8 => 'APELLIDOS Y NOMBRES', 14 => 'FECHA INGRESO', 34 => 'LIQUIDO PAGABLE', 35 => 'OBS.',
+                    8 => 'APELLIDOS Y NOMBRES', 14 => 'FECHA INGRESO', 32 => 'ANTICIPO SUELDO', 34 => 'LIQUIDO PAGABLE', 35 => 'OBS.',
                 ]);
                 $writer->addRow(Row::fromValues($header));
                 $row = array_replace(array_fill(0, 36, ''), [
-                    0 => 1, 1 => $employeeCode, 3 => $branch, 4 => 'PAYROLL-CI', 8 => 'DEMO ANA',
-                    14 => 43864, 34 => 10.25, 35 => 'Nota <privada>',
+                    0 => 1, 1 => $employeeCode, 2 => 'QUINCENAL', 3 => $branch, 4 => 'PAYROLL-CI', 8 => 'DEMO ANA',
+                    14 => 43864, 32 => 7.50, 34 => 10.25, 35 => 'Nota <privada>',
                 ]);
                 $writer->addRow(Row::fromValues($row));
                 $writer->addRow(Row::fromValues(['TOTALES']));

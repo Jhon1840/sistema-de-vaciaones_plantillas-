@@ -19,6 +19,15 @@
         </dl>
     </x-filament::section>
 
+    @if (array_key_exists('advance_flag', $employee))
+        <x-filament::section heading="Anticipo">
+            <dl class="workforce-grid workforce-description">
+                <div><dt>Tipo de anticipo</dt><dd>{{ $employee['advance_flag'] ?? '—' }}</dd></div>
+                <div><dt>Importe habitual del anticipo</dt><dd>{{ $employee['default_advance'] ?? '—' }}</dd></div>
+            </dl>
+        </x-filament::section>
+    @endif
+
     @if ($vacation !== null)
         <x-filament::section heading="Vacaciones">
             <div class="workforce-stack">

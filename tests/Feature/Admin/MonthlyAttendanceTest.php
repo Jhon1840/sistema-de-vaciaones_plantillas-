@@ -23,7 +23,7 @@ final class MonthlyAttendanceTest extends TestCase
         $marked = $this->employee($company, $paz, '60');
         $unmarked = $this->employee($company, $paz, '61', '2026-08-06', '2026-08-08');
         $continuous = $this->employee($company, $paz, '62');
-        $identityReview = $this->employee($company, $santa, '63');
+        $differentDocument = $this->employee($company, $santa, '63');
         $this->employee($company, $santa, '64', '2026-09-01');
         DB::table('non_working_days')->insert([
             'company_id' => $company, 'branch_id' => $santa, 'calendar_date' => '2026-08-06',
@@ -54,6 +54,9 @@ final class MonthlyAttendanceTest extends TestCase
             ['62', 'La Paz', new DateTimeImmutable('2026-08-06 08:20'), 'M/Ent'],
             ['62', 'La Paz', '06/08/2026 17:10', 'M/Sal'],
             ['63', 'Santa Cruz', '03/08/2026 08:44', 'M/Ent', '', 'AutoTurno', 'wrong-ci'],
+            ['63', 'Santa Cruz', '03/08/2026 12:30', 'M/Sal'],
+            ['63', 'Santa Cruz', '03/08/2026 13:30', 'M/Ent'],
+            ['63', 'Santa Cruz', '03/08/2026 17:00', 'M/Sal'],
         ];
         $path = $this->workbook($punches);
         try {
@@ -63,7 +66,7 @@ final class MonthlyAttendanceTest extends TestCase
                 'file' => new UploadedFile($path, 'marcaciones.xlsx', test: true),
             ])->assertSessionHasNoErrors()->assertRedirect(route('admin.attendance.index', ['period' => '2026-08']));
 
-            $this->assertDatabaseHas('attendance_months', ['source_rows' => 15, 'stored_events' => 14, 'identity_warnings' => 1]);
+            $this->assertDatabaseHas('attendance_months', ['source_rows' => 18, 'stored_events' => 17, 'identity_warnings' => 0]);
             $this->assertDay($marked, '2026-08-03', ['status' => 'present', 'branch_id' => $santa, 'late_minutes' => 0, 'early_minutes' => 8]);
             $this->assertDay($marked, '2026-08-04', ['status' => 'review', 'late_minutes' => 17]);
             $this->assertDay($marked, '2026-08-05', ['status' => 'review', 'late_minutes' => 20]);
@@ -76,7 +79,8 @@ final class MonthlyAttendanceTest extends TestCase
             $this->assertDay($unmarked, '2026-08-06', ['status' => 'absent', 'branch_id' => $paz]);
             $this->assertDatabaseMissing('attendance_days', ['employee_id' => $unmarked, 'work_date' => '2026-08-05']);
             $this->assertDay($continuous, '2026-08-06', ['status' => 'present', 'late_minutes' => 0, 'early_minutes' => 20]);
-            $this->assertDay($identityReview, '2026-08-03', ['status' => 'review', 'late_minutes' => 0]);
+            $this->assertDay($differentDocument, '2026-08-03', ['status' => 'present', 'late_minutes' => 44, 'incomplete_punches' => false]);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $differentDocument, 'occurred_at' => '2026-08-03 08:44:00', 'direction' => 'in']);
             $this->get('/admin/attendance?period=2026-08&employee='.$marked)
                 ->assertOk()->assertSee('Días de descuento')->assertSee('Día no laborable')
                 ->assertViewHas('rows', function ($rows) use ($marked): bool {
@@ -88,7 +92,7 @@ final class MonthlyAttendanceTest extends TestCase
 
             app(MonthlyAttendanceImport::class)->import($path, $company, $admin->id, '2026-08', '2026-08-10');
             $this->assertDatabaseCount('attendance_months', 1);
-            $this->assertDatabaseCount('attendance_events', 14);
+            $this->assertDatabaseCount('attendance_events', 17);
         } finally {
             unlink($path);
         }
@@ -132,13 +136,13 @@ final class MonthlyAttendanceTest extends TestCase
         [$company, $branch] = $this->calendar();
         $this->employee($company, $branch, '1');
         $admin = $this->administrativeUser();
-        $valid = $this->workbook([['1', 'SCZ', '03/08/2026 08:11', 'M/Ent']]);
+        $valid = $this->workbook([['1', 'SCZ', '03/08/2026 08:11', 'M/Ent']], includeDocument: false);
         $invalid = $this->workbook([['1', 'SCZ', '03/08/2026 08:10', 'M/Ent'], ['missing', 'SCZ', '03/08/2026 08:10', 'M/Ent']]);
         try {
             app(MonthlyAttendanceImport::class)->import($valid, $company, $admin->id, '2026-08', null);
             $this->actingAs($admin)->post('/admin/attendance', [
                 'period' => '2026-08', 'confirmed' => '1', 'file' => new UploadedFile($invalid, 'marcaciones.xlsx', test: true),
-            ])->assertSessionHasErrors('file');
+            ])->assertSessionHasErrors(['file' => 'Fila 3: el código de empleado missing (ID_codEMP) no está registrado en la empresa.']);
             $this->assertDatabaseCount('attendance_events', 1);
             $this->assertDatabaseHas('attendance_events', ['occurred_at' => '2026-08-03 08:11:00']);
             $this->assertDatabaseCount('attendance_days', 31);
@@ -228,15 +232,20 @@ final class MonthlyAttendanceTest extends TestCase
         ];
     }
 
-    private function workbook(iterable $punches): string
+    private function workbook(iterable $punches, bool $includeDocument = true): string
     {
         $path = tempnam(sys_get_temp_dir(), 'attendance-');
         $writer = new Writer;
         $writer->openToFile($path);
-        $writer->addRow(Row::fromValues(['ID_codEMP', 'AC-No.', 'Sucursal', 'CI', 'Nombre del Empleado', 'Marcaciones', 'NvoEstado', 'Tipo', 'Cambio', 'Dpto.']));
+        $headers = ['ID_codEMP', 'AC-No.', 'Sucursal', 'CI', 'Nombre del Empleado', 'Marcaciones', 'NvoEstado', 'Tipo', 'Cambio', 'Dpto.'];
+        $writer->addRow(Row::fromValues($includeDocument ? $headers : array_values(array_diff($headers, ['CI']))));
         foreach ($punches as $punch) {
             [$id, $branch, $at, $state] = $punch;
-            $writer->addRow(Row::fromValues([$id, '', $branch, $punch[6] ?? '', '', $at, $state, $punch[4] ?? '', $punch[5] ?? 'AutoTurno', '']));
+            $row = [$id, '', $branch, $punch[6] ?? '', '', $at, $state, $punch[4] ?? '', $punch[5] ?? 'AutoTurno', ''];
+            if (! $includeDocument) {
+                array_splice($row, 3, 1);
+            }
+            $writer->addRow(Row::fromValues($row));
         }
         $writer->close();
 

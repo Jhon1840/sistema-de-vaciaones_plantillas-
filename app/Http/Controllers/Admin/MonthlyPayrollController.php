@@ -2,20 +2,23 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\PayrollAdvanceFilter;
 use App\Http\Controllers\Controller;
+use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use App\Services\PayrollExcelOpeningView;
 use App\Services\PayrollWorkbookPreview;
 use Carbon\CarbonImmutable;
-use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use OpenSpout\Reader\Exception\ReaderException;
 use stdClass;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -23,11 +26,36 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 final class MonthlyPayrollController extends Controller
 {
-    public function index(OperatingCompany $company): View
+    public function index(Request $request, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response|RedirectResponse
     {
-        $company->id();
+        $input = $request->validate(['month' => ['nullable', 'date_format:Y-m']]);
+        if (isset($input['month'])) {
+            return to_route('admin.payroll.month.show', $input['month']);
+        }
 
-        return view('admin.monthly-payroll');
+        return response()->view('admin.monthly-payroll', [
+            'months' => $payroll->months($company->id()),
+        ], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function month(string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response|RedirectResponse
+    {
+        $start = $payroll->start($month);
+        if (Gate::allows('payroll.report')) {
+            $legacy = DB::table('payroll_runs as runs')
+                ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
+                ->join('import_batches as source', 'source.id', '=', 'runs.source_import_batch_id')
+                ->where(['periods.company_id' => $company->id(), 'periods.status' => 'CLOSED',
+                    'periods.year' => $start->year, 'periods.month' => $start->month,
+                    'runs.status' => 'CLOSED', 'source.source_format' => 'xlsx'])
+                ->whereColumn('source.company_id', 'periods.company_id')->whereNotNull('source.storage_path')
+                ->orderByDesc('runs.run_version')->value('runs.id');
+            if ($legacy !== null) {
+                return to_route('admin.payroll.show', $legacy);
+            }
+        }
+
+        return response()->view('admin.monthly-payroll-show', ['month' => $month], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     public function store(Request $request, MonthlyPayrollUpload $upload, OperatingCompany $company): RedirectResponse
@@ -42,18 +70,15 @@ final class MonthlyPayrollController extends Controller
 
         $upload->import($request->file('file'), $company->id(), (int) $request->user()->getAuthIdentifier(), $input['period']);
 
-        return to_route('admin.payroll.index')->with('success', 'La planilla mensual se importó correctamente.');
+        return to_route('admin.payroll.index')->with('success', 'La carga inicial se completó correctamente.');
     }
 
-    public function close(Request $request, int $period, MonthlyPayrollPeriod $payroll, OperatingCompany $company): RedirectResponse
+    public function monthReport(string $month, MonthlyPayrollPeriod $payroll, OperatingCompany $company, GeneratedPayrollWorkbook $workbook): BinaryFileResponse
     {
-        $input = $request->validate(['run_id' => ['required', 'integer', 'min:1']], [
-            'run_id.*' => 'Seleccione una versión válida para cerrar el período.',
-        ]);
-        abort_unless(DB::table('payroll_periods')->where('id', $period)->where('company_id', $company->id())->exists(), 404);
-        $payroll->close($period, (int) $input['run_id'], (int) $request->user()->getAuthIdentifier());
+        $preview = $payroll->preview($company->id(), $payroll->start($month));
+        abort_unless($preview['rows'] !== [], 404);
 
-        return to_route('admin.payroll.index')->with('success', 'El período se cerró correctamente.');
+        return $workbook->download($month, $preview['rows']);
     }
 
     public function show(Request $request, int $run, OperatingCompany $company, PayrollWorkbookPreview $preview): Response
@@ -62,8 +87,10 @@ final class MonthlyPayrollController extends Controller
         $input = $request->validate([
             'sheet' => ['nullable', 'string', 'max:31'],
             'branch' => ['nullable', 'string', 'max:150'],
+            'advance' => ['nullable', Rule::enum(PayrollAdvanceFilter::class)],
         ]);
         $branch = isset($input['branch']) ? mb_strtolower(trim($input['branch'])) : null;
+        $advance = isset($input['advance']) ? PayrollAdvanceFilter::from($input['advance']) : null;
         $page = max(1, $request->integer('page', 1));
 
         try {
@@ -73,6 +100,7 @@ final class MonthlyPayrollController extends Controller
                 $record->source_sheet,
                 $page,
                 $branch,
+                $advance,
             );
         } catch (ReaderException) {
             abort(422, 'No se pudo abrir el archivo Excel de esta planilla.');
@@ -80,7 +108,7 @@ final class MonthlyPayrollController extends Controller
         abort_if($data === null, 404);
 
         $rows = new LengthAwarePaginator($data['rows'], $data['total'], PayrollWorkbookPreview::PAGE_SIZE, $page, [
-            'path' => $request->url(), 'query' => ['sheet' => $data['sheet'], 'branch' => $branch],
+            'path' => $request->url(), 'query' => ['sheet' => $data['sheet'], 'branch' => $branch, 'advance' => $advance?->value],
         ]);
         $period = ucfirst(CarbonImmutable::create($record->year, $record->month, 1)->settings(['locale' => 'es'])->isoFormat('MMMM YYYY'));
 
@@ -88,6 +116,7 @@ final class MonthlyPayrollController extends Controller
             'run' => $run, 'record' => $record, 'period' => $period, 'sheet' => $data['sheet'],
             'sheets' => $data['sheets'], 'columns' => $data['columns'], 'rows' => $rows,
             'branches' => $data['branches'], 'branch' => $branch,
+            'advanceOptions' => $data['advanceOptions'], 'advance' => $advance?->value,
         ], 200, ['Cache-Control' => 'private, no-store']);
     }
 

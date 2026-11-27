@@ -2,85 +2,283 @@
 
 namespace Tests\Feature\Database;
 
+use App\Livewire\MonthlyPayroll;
+use App\Models\User;
+use App\Services\MonthlyPayrollPeriod;
 use App\Services\PayrollImportService;
+use Filament\Forms\Components\ToggleButtons;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Livewire\Livewire;
+use OpenSpout\Reader\XLSX\Reader;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Tests\TestCase;
 
 class MonthlyPayrollCloseTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_admin_closes_latest_version_and_exports_the_saved_payroll(): void
+    public function test_monthly_cell_overrides_recalculate_dependents_and_employee_advance_sets_defaults(): void
     {
+        $this->freezeAt('2026-11-29 16:00:00');
         $admin = $this->administrativeUser();
-        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
-        config(['workforce.company_code' => 'LATCO']);
-        Storage::fake('local');
-        $period = DB::table('payroll_periods')->insertGetId([
-            'company_id' => $company, 'year' => 2026, 'month' => 6,
-            'period_start' => '2026-06-01', 'period_end' => '2026-06-30', 'status' => 'OPEN',
+        [$company, $employee] = $this->opening($admin);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $this->assertSame('381.30', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'gross', '15000');
+        $this->assertSame('1929.50', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'gross', null);
+
+        $this->actingAs($admin)->get("/admin/employees/{$employee}/edit")->assertOk()->assertSee('Tipo de anticipo');
+        $this->put("/admin/employees/{$employee}", [
+            'full_name' => 'Demo Ana', 'status' => 'ACTIVE', 'advance_flag' => 'QUINCENAL', 'default_advance' => '100',
+        ])->assertSessionHasNoErrors();
+        $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('QUINCENAL', $cells['advance_flag']);
+        $this->assertSame('100.00', $cells['advance']);
+
+        $component = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
+            ->assertDontSee('workforce-payroll-row-actions')
+            ->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'afp'])
+            ->assertSet('mountedActions.0.name', 'editCell')
+            ->call('mountAction', 'editProfile', ['employee' => $employee])
+            ->assertSet('mountedActions.1.name', 'editProfile')
+            ->call('unmountAction')
+            ->set('mountedActions.0.data.value', '25.50')->call('callMountedAction')->assertHasNoErrors();
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'advance', '0');
+        $component->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'advance_flag'])
+            ->assertSchemaComponentExists('value', checkComponentUsing: fn (ToggleButtons $field): bool => $field->isGrouped()
+                && $field->getOptions() === ['QUINCENAL' => 'Quinceno', 'NA' => 'NA'])
+            ->assertSet('mountedActions.0.data.value', 'QUINCENAL')
+            ->set('mountedActions.0.data.value', 'INVALIDO')->call('callMountedAction')
+            ->assertHasErrors(['mountedActions.0.data.value' => 'in'])
+            ->set('mountedActions.0.data.value', 'NA')->call('callMountedAction')->assertHasNoErrors();
+        $component->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'advance_flag'])
+            ->assertSet('mountedActions.0.data.value', 'NA')->call('unmountAction');
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'name', 'Nombre corregido');
+        $payroll->saveInputs($company, $month, $employee, $admin->id, ['advance' => '0', 'paid_days' => '15']);
+        $row = $payroll->preview($company, $month)['rows'][0];
+        $this->assertSame('Nombre corregido', $row['cells']['name']);
+        $this->assertSame('NA', $row['cells']['advance_flag']);
+        $this->assertSame('25.50', $row['cells']['afp']);
+        $this->assertSame('1474.50', $row['cells']['net']);
+        $this->assertSame(['Antigüedad pendiente'], $row['issues']);
+
+        $component->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'afp'])
+            ->set('mountedActions.0.data.value', null)->call('callMountedAction')->assertHasNoErrors();
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'advance', null);
+        $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('190.65', $cells['afp']);
+        $this->assertSame('100.00', $cells['advance']);
+        $this->assertSame('1209.35', $cells['net']);
+    }
+
+    public function test_live_recalculation_opening_history_and_confirmed_snapshot(): void
+    {
+        $this->freezeAt('2026-11-29 16:00:00');
+        $admin = $this->administrativeUser();
+        [$company, $employee, $importedRun] = $this->opening($admin);
+        DB::table('employees')->insert([
+            'company_id' => $company, 'employee_code' => '010', 'document_type' => 'CI', 'first_name' => 'Empleado inactivo',
+            'first_surname' => 'Demo', 'status' => 'INACTIVE', 'hire_date' => '2020-01-01',
         ]);
-        $older = $this->runId($period, $admin->id, 1);
-        $contents = 'original payroll workbook';
-        $batch = app(PayrollImportService::class)->registerSource($company, $admin->id, 'planilla.xlsx', 'xlsx', $contents);
-        $latest = $this->runId($period, $admin->id, 2, $batch);
+        $this->actingAs($admin)->get('/admin/payroll')->assertOk()
+            ->assertSee('Mes actual')->assertSee('Sin cerrar')->assertSee('/admin/payroll/month/2026-11')
+            ->assertDontSee('LIQUIDO PAGABLE');
+        $this->get('/admin/payroll/month/2026-11')->assertOk()
+            ->assertSee('workforce-payroll-screen')->assertDontSee('Historial de importaciones')
+            ->assertSee('En vivo')->assertSee('Antigüedad y AFP pendientes')->assertDontSee('Empleado inactivo');
+
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $pending = $payroll->preview($company, $month);
+        Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
+            ->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($pending)])
+            ->call('callMountedAction')->assertSee('Antigüedad y AFP pendientes');
+        $this->assertDatabaseCount('payroll_runs', 1);
+
+        $component = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
+            ->call('mountAction', 'editProfile', ['employee' => $employee])
+            ->assertSet('mountedActions.0.name', 'editProfile')
+            ->set('mountedActions.0.data.seniority_base', '3300')
+            ->set('mountedActions.0.data.seniority_percent', '5')
+            ->set('mountedActions.0.data.afp_percent', '12.71')
+            ->call('callMountedAction')->assertHasNoErrors()
+            ->call('mountAction', 'editInputs', ['employee' => $employee])
+            ->set('mountedActions.0.data.extra_hours', '4')
+            ->set('mountedActions.0.data.rc_iva', '75')
+            ->call('callMountedAction')->assertHasNoErrors();
+        $this->assertDatabaseHas('employee_payroll_profiles', ['employee_id' => $employee, 'seniority_base' => 3300]);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'monthly_payroll_input', 'action' => 'update']);
+
+        $before = $payroll->preview($company, $month);
+        $cell = $before['rows'][0]['cells'];
+        $this->assertSame('3000.00', $cell['basic']);
+        $this->assertSame('495.00', $cell['seniority']);
+        $this->assertSame('100.00', $cell['extra_pay']);
+        $this->assertSame('3595.00', $cell['gross']);
+        $this->assertSame('456.92', $cell['afp']);
+
+        $component->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($before)])
+            ->assertSet('mountedActions.0.name', 'closeMonth');
+        $this->assertStringContainsString('Al confirmar, se fijarán los importes',
+            (string) $component->instance()->getMountedAction()->getModalDescription());
+        $attendance = DB::table('attendance_months')->insertGetId([
+            'company_id' => $company, 'month_start' => '2026-11-01', 'through_date' => '2026-11-05',
+            'imported_by' => $admin->id, 'imported_at' => now(), 'source_rows' => 5, 'stored_events' => 5, 'identity_warnings' => 0,
+        ]);
+        foreach (['present', 'absent', 'present', 'present', 'review'] as $index => $status) {
+            DB::table('attendance_days')->insert([
+                'employee_id' => $employee, 'attendance_month_id' => $attendance, 'work_date' => '2026-11-0'.($index + 1),
+                'status' => $status, 'late_minutes' => $status === 'present' ? 15 : 0,
+            ]);
+        }
+        $component->call('callMountedAction')->assertSee('Asistencia hasta el 2026-11-05');
+        $this->assertDatabaseCount('payroll_runs', 1);
+        $updated = $payroll->preview($company, $month);
+        $this->assertSame('239.67', $updated['rows'][0]['attendance_discount']);
+        $this->assertSame('2823.41', $updated['rows'][0]['cells']['net']);
+        $this->assertSame(1, $updated['review']);
+
+        $component->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($updated)]);
+        $this->assertStringContainsString('Días por revisar: 1',
+            (string) $component->instance()->getMountedAction()->getModalDescription());
+        $component->call('callMountedAction')->assertSee('Planilla cerrada');
+        $this->get('/admin/payroll')->assertOk()->assertSee('Cerrado')->assertDontSee('LIQUIDO PAGABLE');
+        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('2823.41')->assertDontSee('Novedades');
+        $this->assertDatabaseHas('payroll_runs', ['run_version' => 2, 'status' => 'CLOSED', 'source_import_batch_id' => null]);
+        $this->assertDatabaseHas('payroll_runs', ['id' => $importedRun, 'status' => 'DRAFT']);
+        $this->assertDatabaseHas('payroll_periods', ['status' => 'CLOSED', 'closed_by_user_id' => $admin->id]);
+        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'payroll_period', 'action' => 'close']);
+
+        $component->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($updated)])
+            ->call('callMountedAction');
+        $this->assertDatabaseCount('payroll_runs', 2);
+        $closedRows = $payroll->preview($company, $month)['rows'];
+        $this->assertEquals($updated['rows'], $closedRows);
+        DB::table('attendance_days')->where('employee_id', $employee)->update(['status' => 'present', 'late_minutes' => 0]);
+        DB::table('employees')->where('id', $employee)->update(['first_name' => 'Cambio posterior']);
+        $this->assertSame($closedRows, $payroll->preview($company, $month)['rows']);
+
+        $download = $this->get('/admin/payroll/month/2026-11/report')->assertOk()->assertDownload('planilla-2026-11.xlsx');
+        $response = $download->baseResponse;
+        $this->assertInstanceOf(BinaryFileResponse::class, $response);
+        $path = $response->getFile()->getPathname();
+        $reader = new Reader;
+        $reader->open($path);
+        try {
+            $rows = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                foreach ($sheet->getRowIterator() as $row) {
+                    $rows[] = $row->toArray();
+                }
+            }
+            $this->assertCount(36, $rows[0]);
+            $this->assertSame('CODIGO DE EMPLEADO', $rows[0][1]);
+            $this->assertSame('LIQUIDO PAGABLE', $rows[0][34]);
+            $this->assertEquals(2823.41, $rows[1][34]);
+            $this->assertEquals(2823.41, $rows[2][34]);
+        } finally {
+            $reader->close();
+            unlink($path);
+        }
+        $this->assertSame('original workbook', $this->get("/admin/payroll/{$importedRun}/report")
+            ->assertDownload('original.xlsx')->streamedContent());
+    }
+
+    public function test_previous_month_closes_through_day_five_and_expired_month_rejects_writes(): void
+    {
+        $this->freezeAt('2026-12-05 23:59:59');
+        $admin = $this->administrativeUser();
+        [$company, $employee] = $this->opening($admin);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $november = $payroll->start('2026-11');
+        $october = $payroll->start('2026-10');
+        $payroll->saveProfile($company, $november, $employee, $admin->id, [
+            'seniority_base' => '2500', 'seniority_percent' => '11', 'afp_percent' => '2.71',
+            'afp_tiers' => [['threshold' => '3000', 'percent' => '1.15']],
+        ]);
+        $open = $payroll->preview($company, $november);
+        $this->assertSame('open', $open['status']);
+        $this->assertSame('825.00', $open['rows'][0]['cells']['seniority']);
+        $this->assertSame('113.15', $open['rows'][0]['cells']['afp']);
+        $payroll->saveInputs($company, $november, $employee, $admin->id, ['paid_days' => '15']);
+        $open = $payroll->preview($company, $november);
+        $this->assertSame('1500.00', $open['rows'][0]['cells']['basic']);
+        $payroll->close($company, $november, $admin->id, $payroll->fingerprint($open));
+        $this->assertSame('closed', $payroll->preview($company, $november)['status']);
+        $this->assertSame('expired', $payroll->preview($company, $october)['status']);
+        $december = $payroll->start('2026-12');
+        $payroll->saveInputs($company, $december, $employee, $admin->id, ['extra_hours' => '1']);
+
+        $this->freezeAt('2027-01-06 00:00:00');
+        $this->actingAs($admin)->get('/admin/payroll')->assertOk()
+            ->assertSeeInOrder(['Enero de 2027', 'Sin cerrar', 'Diciembre de 2026', 'Vencido', 'Noviembre de 2026', 'Cerrado']);
+        $this->actingAs($admin)->get('/admin/payroll?month=2026-12')->assertRedirect('/admin/payroll/month/2026-12');
+        $this->get('/admin/payroll/month/2026-12')->assertOk()->assertSee('Vencido — pendiente de regularización');
+        $this->expectException(ValidationException::class);
+        $payroll->saveInputs($company, $december, $employee, $admin->id, ['paid_days' => '10']);
+    }
+
+    public function test_view_only_user_cannot_submit_edit_or_close_or_download(): void
+    {
+        $this->freezeAt('2026-11-28 10:00:00');
+        $admin = $this->administrativeUser();
+        [$company, $employee] = $this->opening($admin);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $payroll->saveProfile($company, $month, $employee, $admin->id, [
+            'seniority_base' => '3300', 'seniority_percent' => '5', 'afp_percent' => '12.71',
+        ]);
+        $viewer = User::factory()->create();
+        $role = DB::table('roles')->insertGetId(['key' => 'payroll-reader', 'name' => 'Consulta de planillas']);
+        DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => 'payroll.view']);
+        DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $viewer->id]);
+        $this->actingAs($viewer)->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('En vivo')
+            ->assertDontSee('Cerrar mes')->assertDontSee('Novedades')->assertDontSee('LIQUIDO PAGABLE');
+        $this->get('/admin/payroll/month/2026-11/report')->assertForbidden();
+
+        $livewire = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11']);
+        $livewire->call('mountAction', 'editInputs', ['employee' => $employee])->assertSet('mountedActions.0.name', null);
+        $livewire->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'afp'])->assertSet('mountedActions.0.name', null);
+        $livewire->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($payroll->preview($company, $month))])
+            ->assertSet('mountedActions.0.name', null);
+        $this->assertDatabaseCount('monthly_payroll_inputs', 0);
+        $this->assertDatabaseCount('payroll_runs', 1);
+    }
+
+    private function opening(User $admin): array
+    {
+        Storage::fake('local');
+        $company = DB::table('companies')->insertGetId(['code' => 'LATCO', 'legal_name' => 'Test company']);
+        $period = DB::table('payroll_periods')->insertGetId([
+            'company_id' => $company, 'year' => 2026, 'month' => 11,
+            'period_start' => '2026-11-01', 'period_end' => '2026-11-30', 'status' => 'OPEN',
+        ]);
+        $batch = app(PayrollImportService::class)->registerSource($company, $admin->id, 'original.xlsx', 'xlsx', 'original workbook');
+        DB::table('import_batches')->where('id', $batch)->update(['status' => 'COMMITTED']);
+        $run = DB::table('payroll_runs')->insertGetId([
+            'period_id' => $period, 'run_version' => 1, 'status' => 'DRAFT', 'source_import_batch_id' => $batch,
+            'calculation_config_json' => '{}', 'generated_by_user_id' => $admin->id, 'generated_at' => now(),
+        ]);
         $employee = DB::table('employees')->insertGetId([
-            'company_id' => $company, 'employee_code' => 'TEST', 'document_type' => 'CI',
-            'first_name' => 'Test', 'first_surname' => 'Employee', 'status' => 'ACTIVE',
+            'company_id' => $company, 'employee_code' => '009', 'document_type' => 'CI', 'first_name' => 'Ana',
+            'first_surname' => 'Demo', 'status' => 'ACTIVE', 'hire_date' => '2020-01-01',
         ]);
         DB::table('payroll_items')->insert([
-            'run_id' => $latest, 'employee_id' => $employee, 'salary_snapshot' => '10.25',
-            'total_earnings' => '10.25', 'total_deductions' => '0', 'employer_contributions' => '0', 'net_pay' => '10.25',
-            'snapshot_json' => '{}',
+            'run_id' => $run, 'employee_id' => $employee, 'salary_snapshot' => '3000.00',
+            'historical_haber_basico' => '3000.00', 'snapshot_json' => '{}',
         ]);
 
-        $this->actingAs($admin);
-        $this->post("/admin/payroll/{$period}/close", ['run_id' => $older])->assertSessionHasErrors('run_id');
-        $this->assertDatabaseHas('payroll_periods', ['id' => $period, 'status' => 'OPEN']);
-        $this->post("/admin/payroll/{$period}/close", ['run_id' => $latest])->assertSessionHasNoErrors()->assertRedirect('/admin/payroll');
-        $this->assertDatabaseHas('payroll_periods', ['id' => $period, 'status' => 'CLOSED', 'closed_by_user_id' => $admin->id]);
-        $this->assertDatabaseHas('payroll_runs', ['id' => $latest, 'status' => 'CLOSED']);
-        $this->assertDatabaseHas('payroll_runs', ['id' => $older, 'status' => 'DRAFT']);
-        $this->assertDatabaseHas('audit_logs', ['entity_type' => 'payroll_period', 'entity_id' => $period, 'action' => 'close']);
-
-        $report = $this->get("/admin/payroll/{$latest}/report")->assertOk()->assertDownload('planilla.xlsx');
-        $report->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-        $this->assertSame($contents, $report->streamedContent());
-        $this->get("/admin/payroll/{$latest}/report?branch=1")->assertSessionHasErrors('branch');
-        $this->get("/admin/payroll/{$older}/report")->assertNotFound();
+        return [$company, $employee, $run];
     }
 
-    public function test_payroll_routes_reject_other_company_records(): void
+    private function freezeAt(string $time): void
     {
-        $admin = $this->administrativeUser();
-        Storage::fake('local');
-        DB::table('companies')->insert(['code' => 'LATCO', 'legal_name' => 'Test company']);
-        $otherCompany = DB::table('companies')->insertGetId(['code' => 'OTHER', 'legal_name' => 'Other company']);
-        config(['workforce.company_code' => 'LATCO']);
-        $period = DB::table('payroll_periods')->insertGetId([
-            'company_id' => $otherCompany, 'year' => 2026, 'month' => 7,
-            'period_start' => '2026-07-01', 'period_end' => '2026-07-31', 'status' => 'OPEN',
-        ]);
-        $batch = app(PayrollImportService::class)->registerSource($otherCompany, $admin->id, 'other.xlsx', 'xlsx', 'other company workbook');
-        $run = $this->runId($period, $admin->id, 1, $batch);
-
-        $this->actingAs($admin);
-        $this->get('/admin/payroll')->assertOk()->assertViewIs('admin.monthly-payroll')
-            ->assertSee('Todav')
-            ->assertDontSee('Other branch');
-        $this->post("/admin/payroll/{$period}/close", ['run_id' => $run])->assertNotFound();
-        $this->assertDatabaseHas('payroll_periods', ['id' => $period, 'company_id' => $otherCompany, 'status' => 'OPEN']);
-        $this->get("/admin/payroll/{$run}")->assertNotFound();
-        $this->get("/admin/payroll/{$run}/report")->assertNotFound();
-    }
-
-    private function runId(int $period, int $actor, int $version, ?int $batch = null): int
-    {
-        return DB::table('payroll_runs')->insertGetId([
-            'period_id' => $period, 'run_version' => $version, 'status' => 'DRAFT',
-            'source_import_batch_id' => $batch, 'calculation_config_json' => '{}', 'generated_by_user_id' => $actor, 'generated_at' => now(),
-        ]);
+        $this->travelTo(Carbon::parse($time, MonthlyPayrollPeriod::ZONE));
     }
 }

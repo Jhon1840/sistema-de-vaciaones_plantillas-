@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AccessController;
 use App\Http\Controllers\Admin\AttendanceController;
 use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\EmployeeImportController;
+use App\Http\Controllers\Admin\LeaveCalendarController;
 use App\Http\Controllers\Admin\LeaveRequestController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
 use App\Http\Controllers\Admin\VacationHistoryController;
@@ -24,6 +25,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::put('attendance/days/{day}', [AttendanceController::class, 'update'])->whereNumber('day')
         ->can('attendance.view')->can('attendance.edit')->name('attendance.days.update');
     Route::get('leave', [LeaveRequestController::class, 'index'])->can('leave.view')->name('leave.index');
+    Route::get('leave/calendar', LeaveCalendarController::class)->can('leave.view')->name('leave.calendar');
     Route::get('leave/vacation-history', VacationHistoryController::class)->can('leave.view')->name('leave.vacation-history');
     Route::get('leave/create', [LeaveRequestController::class, 'create'])->can('leave.create')->name('leave.create');
     Route::get('leave/employees', [LeaveRequestController::class, 'employees'])->can('leave.create')->name('leave.employees');
@@ -34,7 +36,10 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
-    Route::post('payroll/{period}/close', [MonthlyPayrollController::class, 'close'])->whereNumber('period')->can('payroll.close')->name('payroll.close');
+    Route::get('payroll/month/{month}', [MonthlyPayrollController::class, 'month'])
+        ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.show');
+    Route::get('payroll/month/{month}/report', [MonthlyPayrollController::class, 'monthReport'])
+        ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->can('payroll.report')->name('payroll.month.report');
     Route::get('payroll/{run}', [MonthlyPayrollController::class, 'show'])->whereNumber('run')->can('payroll.view')->can('payroll.report')->name('payroll.show');
     Route::get('payroll/{run}/report', [MonthlyPayrollController::class, 'report'])->whereNumber('run')->can('payroll.report')->name('payroll.report');
     Route::middleware('can:employees.import')->group(function () {

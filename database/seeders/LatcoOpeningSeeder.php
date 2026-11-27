@@ -24,6 +24,10 @@ final class LatcoOpeningSeeder extends Seeder
 
     private const PAYROLL = 'PLANILLA DE SUELDOS DATA PLANA.xlsx';
 
+    private const OPENING_PAYROLL = 'PLANILLA DE SUELDOS DATA PLANA (1).xlsx';
+
+    private const LEGACY_PAYROLL_CHECKSUM = '90da8975f523fa2bc891c8c28484ffd6a99690c73dc4f83bd8842bba96818318';
+
     private const BRANCHES = [
         'LAPAZ' => 'La Paz', 'SCZ' => 'Santa Cruz', 'SUCRE' => 'Sucre',
         'CBBA' => 'Cochabamba', 'TARIJA' => 'Tarija',
@@ -36,9 +40,10 @@ final class LatcoOpeningSeeder extends Seeder
 
     public function loadFrom(string $directory): void
     {
+        $payrollFile = is_file(rtrim($directory, '/\\').'/'.self::OPENING_PAYROLL) ? self::OPENING_PAYROLL : self::PAYROLL;
         $paths = [];
         $hashes = [];
-        foreach ([self::ROSTER, self::VACATIONS, self::PAYROLL] as $file) {
+        foreach ([self::ROSTER, self::VACATIONS, $payrollFile] as $file) {
             $path = rtrim($directory, '/\\').'/'.$file;
             if (! is_readable($path) || ($hash = hash_file('sha256', $path)) === false) {
                 throw new RuntimeException("No se puede leer {$file}.");
@@ -47,20 +52,22 @@ final class LatcoOpeningSeeder extends Seeder
             $hashes[] = $hash;
         }
         $fingerprint = hash('sha256', implode(':', $hashes));
+        $legacyFingerprint = hash('sha256', implode(':', [$hashes[0], $hashes[1], self::LEGACY_PAYROLL_CHECKSUM]));
 
         $employees = $this->read($paths[self::ROSTER], [
             0 => 'Codigo Empleado', 1 => 'NOMBRE COMPLETO', 2 => 'SEXO', 3 => 'CARGO', 4 => 'CI',
             5 => 'TELEFONO', 6 => 'CORREO', 7 => 'SALARIO', 8 => 'DIRECCION', 9 => 'CIUDAD',
         ]);
         $vacations = $this->read($paths[self::VACATIONS], [0 => 'CODIGO DE EMPLEADO', 2 => 'GESTION', 3 => 'FECHA DE INGRESO', 4 => 'SALDO']);
-        $payroll = $this->read($paths[self::PAYROLL], [1 => 'CODIGO DE EMPLEADO', 14 => 'FECHA INGRESO'], allowUncodedRows: true);
+        $payroll = $this->read($paths[$payrollFile], [1 => 'CODIGO DE EMPLEADO', 14 => 'FECHA INGRESO'], allowUncodedRows: true,
+            optionalHeadings: [9 => 'NAC.', 10 => 'FECHA DE NACIM.']);
 
         if ($employees === [] || $vacations === [] || $payroll === []
             || array_diff_key($vacations, $employees) !== [] || array_diff_key($payroll, $employees) !== []) {
             throw new RuntimeException('La carga inicial necesita un padrón y planillas sin códigos ajenos al padrón.');
         }
 
-        DB::transaction(function () use ($employees, $vacations, $payroll, $fingerprint): void {
+        DB::transaction(function () use ($employees, $vacations, $payroll, $fingerprint, $legacyFingerprint): void {
             DB::table('companies')->insertOrIgnore(['code' => 'LATCO', 'legal_name' => 'LATCO']);
             $company = DB::table('companies')->where('code', 'LATCO')->lockForUpdate()->first();
             $existing = DB::table('employees as e')
@@ -70,9 +77,13 @@ final class LatcoOpeningSeeder extends Seeder
 
             if ($existing->isNotEmpty()) {
                 if ($existing->count() === count($employees) && $existing->every(
-                    fn (object $row): bool => (int) $row->company_id === (int) $company->id && $row->source_fingerprint === $fingerprint
+                    fn (object $row): bool => (int) $row->company_id === (int) $company->id
+                        && in_array($row->source_fingerprint, [$fingerprint, $legacyFingerprint], true)
                 )) {
                     $this->restoreProfiles((int) $company->id, $fingerprint);
+                    if ($fingerprint !== $legacyFingerprint) {
+                        $this->restoreProfiles((int) $company->id, $legacyFingerprint);
+                    }
                     $this->command?->info('La carga inicial de LATCO ya fue aplicada.');
 
                     return;
@@ -116,6 +127,8 @@ final class LatcoOpeningSeeder extends Seeder
                     'first_surname' => $firstSurname, 'second_surname' => $secondSurname,
                     'first_name' => $firstName, 'middle_name' => $parts === [] ? null : implode(' ', $parts),
                     'hire_date' => $date, 'seniority_date' => $date, 'status' => 'ACTIVE',
+                    'nationality' => ($payroll[$code][1][9] ?? null) ?: null,
+                    'date_of_birth' => ($payroll[$code][1][10] ?? null) ?: null,
                     'created_at' => $now, 'updated_at' => $now,
                 ]);
                 DB::table('employee_opening_roster')->insert([
@@ -165,8 +178,9 @@ final class LatcoOpeningSeeder extends Seeder
         return DB::table($table)->where($key)->value('id') ?? DB::table($table)->insertGetId($key + $values);
     }
 
-    private function read(string $path, array $headings, bool $allowUncodedRows = false): array
+    private function read(string $path, array $headings, bool $allowUncodedRows = false, array $optionalHeadings = []): array
     {
+        $headings += $optionalHeadings;
         $file = basename($path);
         $uncached = $this->uncachedFormulas($path);
         $options = new Options;
@@ -200,9 +214,15 @@ final class LatcoOpeningSeeder extends Seeder
                             $values[$index] = $cell?->getValue();
                         }
                         if ($number === 1 && $values[$index] !== $expected) {
+                            if (isset($optionalHeadings[$index])) {
+                                unset($headings[$index], $values[$index]);
+
+                                continue;
+                            }
                             throw new RuntimeException("Encabezado inesperado en {$file}:{$coordinate}.");
                         }
-                        if ($number !== 1 && in_array($expected, ['FECHA DE INGRESO', 'FECHA INGRESO'], true)) {
+                        if ($number !== 1 && (in_array($expected, ['FECHA DE INGRESO', 'FECHA INGRESO'], true)
+                            || ($expected === 'FECHA DE NACIM.' && $values[$index] !== null && $values[$index] !== ''))) {
                             $values[$index] = $this->date($values[$index], $options->SHOULD_USE_1904_DATES, "{$file}:{$coordinate}");
                         }
                     }

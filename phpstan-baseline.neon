@@ -253,18 +253,6 @@ parameters:
 			path: app/Services/LeaveCalendarImport.php
 
 		-
-			message: '#^Cannot access property \$status on array\<mixed\>\|object\.$#'
-			identifier: property.nonObject
-			count: 1
-			path: app/Services/MonthlyPayrollPeriod.php
-
-		-
-			message: '#^Parameter \#1 \$boolean of function abort_unless expects bool, array\<mixed\>\|object\|null given\.$#'
-			identifier: argument.type
-			count: 1
-			path: app/Services/MonthlyPayrollPeriod.php
-
-		-
 			message: '#^Call to function is_int\(\) with int will always evaluate to true\.$#'
 			identifier: function.alreadyNarrowedType
 			count: 2

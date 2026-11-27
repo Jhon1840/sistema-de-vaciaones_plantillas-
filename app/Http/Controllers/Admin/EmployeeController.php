@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\AdminAudit;
 use App\Services\EmployeeDirectory;
+use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -18,9 +19,9 @@ use Illuminate\Validation\ValidationException;
 
 final class EmployeeController extends Controller
 {
-    private const SENSITIVE = ['identity_document', 'identity_complement', 'phone', 'email', 'address', 'reported_salary'];
+    private const SENSITIVE = ['identity_document', 'identity_complement', 'phone', 'email', 'address', 'reported_salary', 'advance_flag', 'default_advance'];
 
-    private const PROFILE = ['full_name', 'sex', 'branch_id', 'position_id', 'phone', 'email', 'address', 'reported_salary'];
+    private const PROFILE = ['full_name', 'sex', 'branch_id', 'position_id', 'phone', 'email', 'address', 'reported_salary', 'advance_flag', 'default_advance'];
 
     private const FIELDS = ['employee_code', 'company_id', 'identity_document', 'identity_complement', 'date_of_birth', 'hire_date', 'seniority_date', 'termination_date', 'status', 'archived_at', ...self::PROFILE];
 
@@ -54,10 +55,15 @@ final class EmployeeController extends Controller
         ]);
     }
 
-    public function show(int $employee, OperatingCompany $operatingCompany): View
+    public function show(int $employee, OperatingCompany $operatingCompany, MonthlyPayrollUpload $payroll): View
     {
-        $entry = $this->find($employee, companyId: $operatingCompany->id());
+        $companyId = $operatingCompany->id();
+        $entry = $this->find($employee, companyId: $companyId);
+        $snapshot = $this->snapshot($entry);
         $viewSensitive = Gate::allows('employees.sensitive.view');
+        if ($viewSensitive && ($snapshot['advance_flag'] ?? null) === null) {
+            $snapshot['advance_flag'] = $payroll->openingAdvanceFlag($companyId, $employee);
+        }
         $viewVacation = Gate::allows('vacations.view');
         $history = null;
         if (Gate::allows('employees.audit')) {
@@ -84,7 +90,7 @@ final class EmployeeController extends Controller
         }
 
         return view('admin.employee-detail', [
-            'employee' => [...$this->visible($this->snapshot($entry), $viewSensitive), 'id' => $employee,
+            'employee' => [...$this->visible($snapshot, $viewSensitive), 'id' => $employee,
                 'branch' => DB::table('branches')->where('id', $entry->branch_id)->value('name'),
                 'position' => DB::table('positions')->where('id', $entry->position_id)->value('name'),
                 'company' => DB::table('companies')->where('id', $entry->company_id)->value('legal_name')],
@@ -92,14 +98,17 @@ final class EmployeeController extends Controller
         ]);
     }
 
-    public function form(OperatingCompany $operatingCompany, ?int $employee = null): View
+    public function form(OperatingCompany $operatingCompany, MonthlyPayrollUpload $payroll, ?int $employee = null): View
     {
         $companyId = $operatingCompany->id();
         $entry = $employee === null ? null : $this->find($employee, companyId: $companyId);
         abort_if($entry?->archived_at !== null, 404);
+        $viewSensitive = Gate::allows('employees.sensitive.view');
+        $snapshot = $entry === null ? null : $this->snapshot($entry);
 
         return view('admin.employee-form', [
-            'employee' => $entry === null ? null : [...$this->visible($this->snapshot($entry), Gate::allows('employees.sensitive.view')), 'id' => $employee],
+            'employee' => $snapshot === null ? null : [...$this->visible($snapshot, $viewSensitive), 'id' => $employee],
+            'openingAdvanceFlag' => $viewSensitive && $employee !== null && ($snapshot['advance_flag'] ?? null) === null ? $payroll->openingAdvanceFlag($companyId, $employee) : null,
             'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
             'positions' => DB::table('positions')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
         ]);
@@ -133,6 +142,8 @@ final class EmployeeController extends Controller
                 'email' => ['nullable', 'string', 'max:255'],
                 'address' => ['nullable', 'string', 'max:255'],
                 'reported_salary' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
+                'advance_flag' => ['nullable', 'string', 'max:40'],
+                'default_advance' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
             ];
             foreach ($sensitive as $field => $fieldRules) {
                 if ($request->exists($field)) {
@@ -231,7 +242,7 @@ final class EmployeeController extends Controller
             abort(404);
         }
         $entry = DB::table('employees as e')->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
-            ->where('e.id', $employee)->where('e.company_id', $companyId)->select('e.*', 'p.branch_id', 'p.position_id', 'p.sex', 'p.phone', 'p.email', 'p.address', 'p.reported_salary')
+            ->where('e.id', $employee)->where('e.company_id', $companyId)->select('e.*', 'p.branch_id', 'p.position_id', 'p.sex', 'p.phone', 'p.email', 'p.address', 'p.reported_salary', 'p.advance_flag', 'p.default_advance')
             ->selectRaw(self::FULL_NAME.' as full_name')->first();
         abort_unless($entry, 404);
 

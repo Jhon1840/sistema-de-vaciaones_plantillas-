@@ -1,4 +1,134 @@
-<div>
-    {{ $this->table }}
+<main class="workforce-payroll-workspace" @if ($preview['status'] === 'open' && ! $this->getMountedAction()) wire:poll.30s.visible @endif>
+    <header class="workforce-payroll-toolbar">
+        <div class="workforce-payroll-title">
+            <x-filament::button tag="a" color="gray" size="sm" :href="route('admin.payroll.index')" icon="heroicon-o-arrow-left">
+                Planillas
+            </x-filament::button>
+            <h1>{{ ucfirst($monthLabel) }}</h1>
+            @if ($preview['status'] === 'open')
+                <x-filament::badge color="warning">Sin cerrar</x-filament::badge>
+            @elseif ($preview['status'] === 'closed')
+                <x-filament::badge color="success">Cerrado</x-filament::badge>
+            @endif
+        </div>
+        <div class="workforce-actions">
+            @can('payroll.report')
+                @if ($preview['rows'])
+                    <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.report', $month)" icon="heroicon-o-arrow-down-tray">
+                        {{ $filtered ? 'Descargar Excel completo' : 'Descargar Excel' }}
+                    </x-filament::button>
+                @endif
+            @endcan
+            @can('payroll.close')
+                @if ($preview['status'] === 'open' && $preview['rows'])
+                    <x-filament::button type="button" color="warning" icon="heroicon-o-lock-closed"
+                        wire:click="mountAction('closeMonth', { fingerprint: '{{ $fingerprint }}' })"
+                        :disabled="$preview['pending'] > 0">
+                        Cerrar mes
+                    </x-filament::button>
+                @endif
+            @endcan
+        </div>
+    </header>
+
+    @switch($preview['status'])
+        @case('open')
+            <p class="workforce-muted">En vivo · Cierre disponible hasta el {{ $deadline }}.</p>
+            @if ($preview['pending'])
+                <p class="workforce-notice" role="status">
+                    Importes preliminares. Completa los datos pendientes de {{ $preview['pending'] }} {{ $preview['pending'] === 1 ? 'empleado' : 'empleados' }} para habilitar el cierre.
+                </p>
+            @endif
+            @break
+        @case('closed')
+            <p class="workforce-notice" role="status">
+                Planilla cerrada
+                @if ($preview['closed_at'])
+                    el {{ \Carbon\CarbonImmutable::parse($preview['closed_at'], 'UTC')->setTimezone(\App\Services\MonthlyPayrollPeriod::ZONE)->format('d/m/Y H:i') }}
+                @endif
+                @if ($preview['closed_by'])
+                    por {{ $preview['closed_by'] }}
+                @endif
+            </p>
+            @if (! $preview['rows'])
+                <p>Consulta el archivo guardado en el historial de importaciones.</p>
+            @endif
+            @break
+        @case('expired')
+            <p class="workforce-notice" role="status">Vencido — pendiente de regularización. El plazo terminó el {{ $deadline }}.</p>
+            @break
+        @case('future')
+            <p>La planilla estará disponible al comenzar este mes.</p>
+            @break
+        @case('setup')
+            <p>Completa la carga inicial para generar las planillas.</p>
+            @break
+    @endswitch
+
+    @if ($preview['rows'] && $canSeeDetails)
+        @php($canEdit = $preview['status'] === 'open' && auth()->user()->can('payroll.edit'))
+        <p class="workforce-muted">
+            {{ $preview['through'] ? 'Asistencia hasta el ' . $preview['through'] : 'Sin asistencia cargada' }}
+            · {{ $preview['review'] }} días por revisar · {{ $preview['missing_attendance'] }} empleados sin registros
+        </p>
+        <div class="workforce-actions">
+            <x-workforce.select name="branch" id="payroll-branch" label="Sucursal" :options="$branches"
+                :selected="$branch" placeholder="Todas las sucursales" wire:model.live="branch" />
+            <x-workforce.select name="advance" id="payroll-advance" label="Anticipo" :options="$advanceOptions"
+                :selected="$advance" placeholder="Todos" wire:model.live="advance" />
+            @if ($filtered)
+                <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.show', $month)">Limpiar filtros</x-filament::button>
+                <p class="workforce-muted" role="status">{{ count($rows) }} de {{ count($preview['rows']) }} empleados</p>
+            @endif
+        </div>
+        @if ($rows)
+            <div class="workforce-payroll-viewport" tabindex="0" role="region" aria-label="Planilla de {{ $monthLabel }}">
+                <table class="workforce-table workforce-payroll-grid">
+                    <thead>
+                        <tr>
+                            @foreach ($columns as $key => $label)
+                                <th scope="col" @class(['workforce-payroll-employee' => $key === 'name'])>{{ $label }}</th>
+                            @endforeach
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($rows as $row)
+                            <tr wire:key="payroll-{{ $month }}-{{ $row['employee_id'] }}">
+                                @foreach ($columns as $key => $label)
+                                    @if ($key === 'name')
+                                        <th scope="row" class="workforce-payroll-employee">
+                                            @include('livewire.payroll-cell-value')
+                                            @if ($row['issues'])
+                                                <div class="workforce-muted">{{ implode(' · ', $row['issues']) }}</div>
+                                            @endif
+                                        </th>
+                                    @else
+                                        <td title="{{ $key === 'other' ? $row['absence_days'] . ' faltas · ' . $row['late_days'] . ' días con atraso · ' . $row['late_discount_days'] . ' días de descuento por atraso' : '' }}">
+                                            @include('livewire.payroll-cell-value')
+                                        </td>
+                                    @endif
+                                @endforeach
+                            </tr>
+                        @endforeach
+                    </tbody>
+                    <tfoot>
+                        <tr>
+                            @foreach (array_keys($columns) as $key)
+                                @if ($key === 'name')
+                                    <th scope="row" class="workforce-payroll-employee">{{ $filtered ? 'TOTALES FILTRADOS' : $totals[$key] }}</th>
+                                @else
+                                    <td>{{ $totals[$key] ?? '' }}</td>
+                                @endif
+                            @endforeach
+                        </tr>
+                    </tfoot>
+                </table>
+            </div>
+        @else
+            <p role="status">No hay empleados que coincidan con los filtros.</p>
+        @endif
+    @elseif ($preview['status'] === 'open' && $preview['rows'] === [])
+        <p>El período no tiene empleados para calcular.</p>
+    @endif
     <x-filament-actions::modals />
-</div>
+</main>

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\PayrollAdvanceFilter;
 use DateInterval;
 use DateTimeInterface;
 use OpenSpout\Common\Entity\Cell;
@@ -16,8 +17,8 @@ final class PayrollWorkbookPreview
 
     public function __construct(private MonthlyPayrollWorkbook $workbook) {}
 
-    /** @return array{sheet: string, sheets: list<string>, columns: list<string>, branches: array<array-key, string>, rows: array<int, array<int, string>>, total: int}|null */
-    public function read(string $path, ?string $requestedSheet, ?string $importedSheet, int $page, ?string $branch = null): ?array
+    /** @return array{sheet: string, sheets: list<string>, columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, string>>, total: int}|null */
+    public function read(string $path, ?string $requestedSheet, ?string $importedSheet, int $page, ?string $branch = null, ?PayrollAdvanceFilter $advance = null): ?array
     {
         $options = new Options;
         $options->SHOULD_PRESERVE_EMPTY_ROWS = true;
@@ -33,7 +34,7 @@ final class PayrollWorkbookPreview
             $selected = $requestedSheet ?? (in_array($importedSheet, $sheets, true) ? $importedSheet : $sheets[0] ?? null);
             foreach ($reader->getSheetIterator() as $sheet) {
                 if ($sheet->getName() === $selected) {
-                    return ['sheet' => $selected, 'sheets' => $sheets] + $this->readSheet($sheet, $page, $options->SHOULD_USE_1904_DATES, $branch);
+                    return ['sheet' => $selected, 'sheets' => $sheets] + $this->readSheet($sheet, $page, $options->SHOULD_USE_1904_DATES, $branch, $advance);
                 }
             }
 
@@ -44,13 +45,15 @@ final class PayrollWorkbookPreview
         }
     }
 
-    /** @return array{columns: list<string>, branches: array<array-key, string>, rows: array<int, array<int, string>>, total: int} */
-    private function readSheet(Sheet $sheet, int $page, bool $uses1904Dates, ?string $branch): array
+    /** @return array{columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, string>>, total: int} */
+    private function readSheet(Sheet $sheet, int $page, bool $uses1904Dates, ?string $branch, ?PayrollAdvanceFilter $advance): array
     {
         $legacy = mb_strtoupper(trim($sheet->getName())) === 'PLANILLA TOTAL';
         $offset = ($page - 1) * self::PAGE_SIZE;
         $header = null;
         $branchColumn = null;
+        $categoryColumn = false;
+        $amountColumn = false;
         $branches = [];
         $rows = [];
         $total = 0;
@@ -66,6 +69,9 @@ final class PayrollWorkbookPreview
             if ($header === null && ($layout = $this->workbook->headerOffset($row->toArray(), $legacy)) !== null) {
                 $header = array_map(fn ($cell): string => $this->display($cell->getValue()), $cells);
                 $branchColumn = 2 + $layout;
+                $normalized = array_map(fn (string $label): string => mb_strtoupper(trim($label)), $header);
+                $categoryColumn = array_search('ANTICIPO', $normalized, true);
+                $amountColumn = array_search('ANTICIPO SUELDO', $normalized, true);
 
                 continue;
             }
@@ -76,6 +82,12 @@ final class PayrollWorkbookPreview
                 $branches[$branchKey] ??= $branchName;
             }
             if ($branch !== null && $branch !== $branchKey) {
+                continue;
+            }
+            if ($advance !== null && ! $advance->matches(
+                $categoryColumn === false ? null : $this->display($this->value($cells[$categoryColumn] ?? null)),
+                $amountColumn === false ? null : $this->value($cells[$amountColumn] ?? null),
+            )) {
                 continue;
             }
 
@@ -100,7 +112,8 @@ final class PayrollWorkbookPreview
 
         asort($branches, SORT_NATURAL | SORT_FLAG_CASE);
 
-        return ['columns' => $columns, 'branches' => $branches, 'rows' => $rows, 'total' => $total];
+        return ['columns' => $columns, 'branches' => $branches, 'rows' => $rows, 'total' => $total,
+            'advanceOptions' => PayrollAdvanceFilter::options($categoryColumn !== false, $amountColumn !== false)];
     }
 
     private function value(?Cell $cell): mixed

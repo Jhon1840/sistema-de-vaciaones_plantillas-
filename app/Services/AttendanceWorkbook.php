@@ -13,7 +13,7 @@ use OpenSpout\Reader\XLSX\Reader;
 
 final class AttendanceWorkbook
 {
-    /** @return Generator<array{row: int, code: string, branch: string, document: string, at: string, direction: string}> */
+    /** @return Generator<array{row: int, code: string, branch: string, at: string, direction: string}> */
     public function rows(string $path): Generator
     {
         $options = new Options;
@@ -60,7 +60,7 @@ final class AttendanceWorkbook
 
                     yield [
                         'row' => (int) $number, 'code' => $code, 'branch' => $branch, 'at' => $at,
-                        'document' => $this->text($get('ci')), 'direction' => $direction,
+                        'direction' => $direction,
                     ];
                 }
             }

@@ -2,38 +2,413 @@
 
 namespace App\Services;
 
+use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use stdClass;
 
 final class MonthlyPayrollPeriod
 {
-    public function close(int $periodId, int $runId, int $actorId): void
-    {
-        DB::transaction(function () use ($periodId, $runId, $actorId): void {
-            $period = DB::table('payroll_periods')->lockForUpdate()->find($periodId);
-            abort_unless($period, 404);
-            $run = DB::table('payroll_runs')->where('period_id', $periodId)
-                ->orderByDesc('run_version')->lockForUpdate()->first();
-            if ($run && (int) $run->id !== $runId) {
-                throw ValidationException::withMessages(['run_id' => 'La versión de la planilla cambió. Actualice la página antes de cerrar.']);
-            }
-            if ($period->status !== 'OPEN' || ! $run || $run->status !== 'DRAFT'
-                || ! DB::table('payroll_items')->where('run_id', $run->id)->exists()) {
-                throw ValidationException::withMessages([
-                    'run_id' => 'Solo se puede cerrar un período abierto con una planilla disponible.',
-                ]);
-            }
+    public const ZONE = 'America/La_Paz';
 
-            DB::table('payroll_runs')->where('id', $run->id)->update(['status' => 'CLOSED']);
-            DB::table('payroll_periods')->where('id', $periodId)->update([
-                'status' => 'CLOSED', 'closed_at' => now('UTC'), 'closed_by_user_id' => $actorId,
-            ]);
-            DB::table('audit_logs')->insert([
-                'actor_user_id' => $actorId, 'entity_type' => 'payroll_period', 'entity_id' => $periodId,
-                'action' => 'close', 'old_values_json' => '{"status":"OPEN"}',
-                'new_values_json' => json_encode(['status' => 'CLOSED', 'run_id' => $run->id], JSON_THROW_ON_ERROR),
-                'created_at' => now('UTC'),
-            ]);
+    public function __construct(
+        private MonthlyPayrollUpload $upload,
+        private PayrollCalculation $calculation,
+        private AdminAudit $audit,
+    ) {}
+
+    public function start(string $month): CarbonImmutable
+    {
+        return CarbonImmutable::createFromFormat('!Y-m', $month, self::ZONE);
+    }
+
+    public function deadline(CarbonImmutable $start): CarbonImmutable
+    {
+        return $start->addMonth()->addDays(4)->endOfDay();
+    }
+
+    /** @return array<string, array{label: string, status: string, current: bool, closed_at: ?string}> */
+    public function months(int $companyId): array
+    {
+        $now = CarbonImmutable::now(self::ZONE);
+        $current = $now->startOfMonth();
+        $previous = $current->subMonth();
+        $hasOpening = $this->upload->openingBatch($companyId) !== null;
+        $periods = DB::table('payroll_periods')->where('company_id', $companyId)
+            ->where('period_start', '<=', $current->toDateString())
+            ->get(['year', 'month', 'status', 'closed_at'])
+            ->keyBy(fn (stdClass $period): string => sprintf('%04d-%02d', $period->year, $period->month));
+        $keys = [...$periods->keys(), $current->format('Y-m')];
+        if ($hasOpening && $now->lessThanOrEqualTo($this->deadline($previous))) {
+            $keys[] = $previous->format('Y-m');
+        }
+        rsort($keys, SORT_STRING);
+        $months = [];
+        foreach (array_unique($keys) as $key) {
+            $start = $this->start($key);
+            $period = $periods->get($key);
+            $months[$key] = [
+                'label' => ucfirst($start->settings(['locale' => 'es'])->isoFormat('MMMM [de] YYYY')),
+                'status' => $this->status($start, $now, $period?->status, $hasOpening),
+                'current' => $start->equalTo($current),
+                'closed_at' => $period?->closed_at === null ? null : CarbonImmutable::parse($period->closed_at, 'UTC')->setTimezone(self::ZONE)->format('d/m/Y H:i'),
+            ];
+        }
+
+        return $months;
+    }
+
+    /** @return array<string, mixed> */
+    public function preview(int $companyId, CarbonImmutable $start): array
+    {
+        $period = $this->period($companyId, $start)->first();
+        $now = CarbonImmutable::now(self::ZONE);
+        $status = $this->status($start, $now, $period?->status, $this->upload->openingBatch($companyId) !== null);
+        $data = $this->emptyCalculation();
+        if ($status === 'open') {
+            $data = $this->calculate($companyId, $start, $period?->id);
+        }
+        if ($status === 'closed') {
+            $run = DB::table('payroll_runs')->where('period_id', $period->id)
+                ->where('status', 'CLOSED')->whereNull('source_import_batch_id')
+                ->where('calculation_config_json->origin', 'live')->orderByDesc('run_version')->first();
+            if ($run !== null) {
+                $config = json_decode($run->calculation_config_json, true, flags: JSON_THROW_ON_ERROR);
+                $data = $config['attendance'] + $data;
+                $data['rows'] = DB::table('payroll_items')->where('run_id', $run->id)->orderBy('id')
+                    ->pluck('snapshot_json')->map(fn (string $row): array => json_decode($row, true, flags: JSON_THROW_ON_ERROR))->all();
+            }
+        }
+
+        return $data + [
+            'status' => $status,
+            'closed_at' => $period?->closed_at,
+            'closed_by' => $period?->closed_by_user_id === null ? null : DB::table('users')->where('id', $period->closed_by_user_id)->value('name'),
+        ];
+    }
+
+    private function status(CarbonImmutable $start, CarbonImmutable $now, ?string $stored, bool $hasOpening): string
+    {
+        return match (true) {
+            $stored === 'CLOSED' => 'closed',
+            $start->greaterThan($now) => 'future',
+            $now->greaterThan($this->deadline($start)) => 'expired',
+            ! $hasOpening => 'setup',
+            default => 'open',
+        };
+    }
+
+    /** @param array<string, mixed> $data */
+    public function fingerprint(array $data): string
+    {
+        return hash('sha256', json_encode([
+            $data['rows'], $data['through'], $data['review'], $data['missing_attendance'],
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    /** @param array<string, mixed> $data */
+    public function saveInputs(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, array $data): void
+    {
+        $fields = [...array_keys(PayrollCalculation::MONTHLY_FIELDS), 'notes'];
+        $this->writeInputs($companyId, $start, $employeeId, $actor, array_intersect_key($data, array_flip($fields)), $fields);
+    }
+
+    public function saveCell(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, string $field, ?string $value): void
+    {
+        abort_unless(isset(GeneratedPayrollWorkbook::COLUMNS[$field]), 404);
+        validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field)]])->validate();
+        $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  list<string>  $fields
+     */
+    private function writeInputs(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, array $data, array $fields): void
+    {
+        DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $data, $fields): void {
+            $period = $this->lockOpenPeriod($companyId, $start);
+            abort_unless($this->employees($companyId, $start)->where('e.id', $employeeId)->exists(), 404);
+            $records = DB::table('monthly_payroll_inputs');
+            $key = ['period_id' => $period->id, 'employee_id' => $employeeId];
+            $before = (clone $records)->where($key)->first();
+            $prior = $before === null ? [] : json_decode($before->inputs, true, flags: JSON_THROW_ON_ERROR);
+            $inputs = array_diff_key($prior, array_flip($fields));
+            foreach ($data as $field => $value) {
+                if ($value !== null && trim((string) $value) !== '') {
+                    $inputs[$field] = trim((string) $value);
+                }
+            }
+            $values = ['inputs' => json_encode($inputs, JSON_THROW_ON_ERROR)];
+            if ($before === null) {
+                $id = $records->insertGetId($key + $values);
+            } else {
+                $id = $before->id;
+                $records->where('id', $id)->update($values);
+            }
+            $this->audit->record($actor, 'monthly_payroll_input', $id, 'update',
+                $before === null ? null : $key + $prior, $key + $inputs);
         });
+    }
+
+    /** @param array<string, mixed> $data */
+    public function saveProfile(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, array $data): void
+    {
+        DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $data): void {
+            $this->lockOpenPeriod($companyId, $start);
+            abort_unless($this->employees($companyId, $start)->where('e.id', $employeeId)->exists(), 404);
+            $tiers = array_values(array_map(fn (array $tier): array => [
+                'threshold' => (string) BigDecimal::of((string) $tier['threshold'])->toScale(2),
+                'percent' => (string) BigDecimal::of((string) $tier['percent'])->toScale(4),
+            ], $data['afp_tiers'] ?? []));
+            usort($tiers, fn (array $a, array $b): int => BigDecimal::of($a['threshold'])->compareTo($b['threshold']));
+            if (count(array_unique(array_column($tiers, 'threshold'))) !== count($tiers)) {
+                $this->reject('Cada tramo de AFP debe tener un punto de inicio distinto.');
+            }
+            $profile = [
+                'seniority_base' => (string) BigDecimal::of((string) $data['seniority_base'])->toScale(2),
+                'seniority_percent' => (string) BigDecimal::of((string) $data['seniority_percent'])->toScale(4),
+                'afp_percent' => (string) BigDecimal::of((string) $data['afp_percent'])->toScale(4),
+                'afp_tiers' => $tiers,
+            ];
+            $key = ['employee_id' => $employeeId];
+            $before = DB::table('employee_payroll_profiles')->where($key)->first();
+            DB::table('employee_payroll_profiles')->updateOrInsert($key, array_replace($profile, [
+                'afp_tiers' => json_encode($tiers, JSON_THROW_ON_ERROR),
+            ]));
+            $this->audit->record($actor, 'employee_payroll_profile', $employeeId, 'update',
+                $before === null ? null : $this->profile($before), $profile);
+        });
+    }
+
+    public function close(int $companyId, CarbonImmutable $start, int $actor, string $fingerprint): void
+    {
+        DB::transaction(function () use ($companyId, $start, $actor, $fingerprint): void {
+            $period = $this->lockOpenPeriod($companyId, $start);
+            $data = $this->calculate($companyId, $start, $period->id);
+            if (! hash_equals($this->fingerprint($data), $fingerprint)) {
+                $this->reject('La planilla cambió. Revise los importes actualizados y vuelva a confirmar el cierre.');
+            }
+            if ($data['rows'] === [] || $data['pending'] > 0) {
+                $this->reject('Complete los datos pendientes de los empleados antes de cerrar la planilla.');
+            }
+            $closedAt = now('UTC');
+            if ($closedAt->greaterThan($this->deadline($start))) {
+                $this->reject('El período está fuera del plazo de edición y cierre.');
+            }
+            $version = (int) DB::table('payroll_runs')->where('period_id', $period->id)->max('run_version') + 1;
+            $run = DB::table('payroll_runs')->insertGetId([
+                'period_id' => $period->id, 'run_version' => $version, 'status' => 'CLOSED',
+                'calculation_config_json' => json_encode([
+                    'origin' => 'live', 'formula_version' => 2, 'base_days' => PayrollCalculation::BASE_DAYS,
+                    'opening_batch_id' => $this->upload->openingBatch($companyId),
+                    'attendance' => array_intersect_key($data, array_flip(['through', 'review', 'missing_attendance'])),
+                ], JSON_THROW_ON_ERROR),
+                'generated_by_user_id' => $actor, 'generated_at' => $closedAt, 'closed_at' => $closedAt,
+            ]);
+            $items = array_map(fn (array $row): array => [
+                'run_id' => $run, 'employee_id' => $row['employee_id'], 'salary_snapshot' => $row['cells']['salary'],
+                'worked_days' => $row['cells']['worked_days'], 'contributed_days' => $row['cells']['paid_days'],
+                'unjustified_absence_days' => $row['absence_days'], 'late_distinct_days' => $row['late_days'],
+                'late_discount_equivalent_days' => $row['late_discount_days'], 'total_earnings' => $row['cells']['gross'],
+                'total_deductions' => $row['cells']['deductions'], 'net_pay' => $row['cells']['net'],
+                'snapshot_json' => json_encode($row, JSON_THROW_ON_ERROR),
+            ], $data['rows']);
+            foreach (array_chunk($items, 250) as $chunk) {
+                DB::table('payroll_items')->insert($chunk);
+            }
+            DB::table('payroll_periods')->where('id', $period->id)->update([
+                'status' => 'CLOSED', 'closed_at' => $closedAt, 'closed_by_user_id' => $actor,
+            ]);
+            $this->audit->record($actor, 'payroll_period', $period->id, 'close',
+                ['status' => 'OPEN'], ['status' => 'CLOSED', 'run_id' => $run]);
+        });
+    }
+
+    private function lockOpenPeriod(int $companyId, CarbonImmutable $start): stdClass
+    {
+        abort_unless(DB::table('companies')->where('active', true)->where('id', $companyId)->lockForUpdate()->first() !== null, 404);
+        $now = CarbonImmutable::now(self::ZONE);
+        if ($start->greaterThan($now) || $now->greaterThan($this->deadline($start))) {
+            $this->reject('El período está fuera del plazo de edición y cierre.');
+        }
+        $period = $this->period($companyId, $start)->lockForUpdate()->first();
+        if ($period !== null && $period->status !== 'OPEN') {
+            $this->reject('El período ya se cerró.');
+        }
+        if ($this->upload->openingBatch($companyId) === null) {
+            $this->reject('Complete la carga inicial de planillas.');
+        }
+
+        return $period ?? (object) ['id' => DB::table('payroll_periods')->insertGetId([
+            'company_id' => $companyId, 'year' => $start->year, 'month' => $start->month,
+            'period_start' => $start->toDateString(), 'period_end' => $start->endOfMonth()->toDateString(), 'status' => 'OPEN',
+        ])];
+    }
+
+    private function period(int $companyId, CarbonImmutable $start): Builder
+    {
+        return DB::table('payroll_periods')->where([
+            'company_id' => $companyId, 'year' => $start->year, 'month' => $start->month,
+        ]);
+    }
+
+    private function employees(int $companyId, CarbonImmutable $start): Builder
+    {
+        return DB::table('employees as e')->where('e.company_id', $companyId)
+            ->where(fn (Builder $query) => $query->where('e.status', 'ACTIVE')
+                ->orWhereNotNull('e.termination_date')->orWhereNotNull('e.archived_at'))
+            ->where(fn (Builder $query) => $query
+                ->whereDate('e.hire_date', '<=', $start->endOfMonth()->toDateString())
+                ->orWhere(fn (Builder $query) => $query->whereNull('e.hire_date')->where('e.status', 'ACTIVE')))
+            ->where(fn (Builder $query) => $query->whereNull('e.termination_date')->orWhereDate('e.termination_date', '>=', $start->toDateString()))
+            ->where(fn (Builder $query) => $query->whereNotNull('e.termination_date')->orWhereNull('e.archived_at')->orWhereDate('e.archived_at', '>=', $start->toDateString()));
+    }
+
+    /** @return array<string, mixed> */
+    private function calculate(int $companyId, CarbonImmutable $start, ?int $periodId): array
+    {
+        $baseline = $this->upload->openingBatch($companyId);
+        $opening = DB::table('payroll_items as item')->join('payroll_runs as run', 'run.id', '=', 'item.run_id')
+            ->leftJoin('import_rows as source', fn (JoinClause $join) => $join->on('source.id', '=', 'item.source_import_row_id')
+                ->on('source.batch_id', '=', 'run.source_import_batch_id'))
+            ->where('run.source_import_batch_id', $baseline)
+            ->selectRaw("distinct on (item.employee_id) item.employee_id, item.historical_haber_basico, item.snapshot_json,
+                source.row_number, source.row_data_json->>'advance_flag' as advance_flag")
+            ->orderBy('item.employee_id')->orderByDesc('item.id');
+        $attendance = DB::table('attendance_days as d')->join('attendance_months as m', 'm.id', '=', 'd.attendance_month_id')
+            ->where(['m.company_id' => $companyId, 'm.month_start' => $start->toDateString()])
+            ->whereColumn('d.work_date', '<=', 'm.through_date')->groupBy('d.employee_id')
+            ->selectRaw("d.employee_id, count(*) filter (where d.status = 'absent') as absences,
+                count(*) filter (where d.late_minutes > 0) as late,
+                count(*) filter (where d.status = 'review' or d.incomplete_punches) as review");
+
+        $employees = $this->employees($companyId, $start)
+            ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
+            ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
+            ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')
+            ->leftJoin('employee_payroll_profiles as settings', 'settings.employee_id', '=', 'e.id')
+            ->leftJoinSub($opening, 'opening', 'opening.employee_id', '=', 'e.id')
+            ->leftJoinSub($attendance, 'att', 'att.employee_id', '=', 'e.id')
+            ->leftJoin('attendance_months as coverage', fn (JoinClause $join) => $join->on('coverage.company_id', '=', 'e.company_id')
+                ->where('coverage.month_start', $start->toDateString()))
+            ->leftJoin('monthly_payroll_inputs as changes', fn (JoinClause $join) => $join->on('changes.employee_id', '=', 'e.id')
+                ->where('changes.period_id', $periodId))
+            ->select([
+                'e.id', 'e.employee_code', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'e.nationality', 'e.date_of_birth',
+                'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.name as branch', 'j.name as position',
+                'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
+                'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'coverage.through_date',
+                'opening.row_number as opening_row_number', 'opening.advance_flag',
+            ])
+            ->selectRaw("coalesce(p.reported_salary, opening.historical_haber_basico) as salary,
+                nullif(concat_ws('-', nullif(e.identity_document, ''), nullif(e.identity_complement, '')), '') as document,
+                coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name)) as full_name")
+            ->orderBy('b.name')->orderBy('full_name')->orderBy('e.id')->get();
+        $flags = $baseline !== null && $employees->contains(fn (stdClass $employee): bool => $employee->opening_row_number !== null && $employee->advance_flag === null)
+            ? $this->upload->archivedAdvanceFlags($companyId, $baseline)
+            : [];
+        $data = $this->emptyCalculation();
+        foreach ($employees as $employee) {
+            $data['through'] = $employee->through_date;
+            $data['review'] += (int) $employee->review;
+            $data['missing_attendance'] += (int) ($employee->absences === null);
+            $advanceFlag = $employee->employee_advance_flag ?? $employee->advance_flag ?? $flags[$employee->opening_row_number] ?? null;
+            $row = $this->row($employee, $start, count($data['rows']) + 1, $advanceFlag);
+            $data['pending'] += (int) ($row['issues'] !== []);
+            $data['rows'][] = $row;
+        }
+
+        return $data;
+    }
+
+    /** @return array<string, mixed> */
+    private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag): array
+    {
+        $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $inputs = json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $profile = $employee->seniority_base === null ? null : $this->profile($employee);
+        $salary = $inputs['salary'] ?? $employee->salary;
+        $hireDate = $inputs['hire_date'] ?? $employee->hire_date;
+        $advance = $inputs['advance'] ?? $employee->default_advance ?? '0';
+        $end = $start->endOfMonth();
+        $departure = $employee->termination_date ?? ($employee->archived_at === null ? null : substr($employee->archived_at, 0, 10));
+        $joined = $hireDate !== null && $hireDate >= $start->toDateString() && $hireDate <= $end->toDateString();
+        $left = $departure !== null && $departure <= $end->toDateString();
+        $defaultDays = $hireDate !== null && $hireDate > $end->toDateString() ? 0 : PayrollCalculation::BASE_DAYS;
+        if ($joined || $left) {
+            $firstDay = $joined ? (int) substr($hireDate, -2) : 1;
+            $lastDay = $left ? (int) substr($departure, -2) : $end->day;
+            $defaultDays = min(PayrollCalculation::BASE_DAYS, max(0, $lastDay - $firstDay + 1));
+        }
+        $days = $inputs['paid_days'] ?? (string) $defaultDays;
+        $issues = [];
+        if ($profile === null) {
+            $pending = match (true) {
+                isset($inputs['seniority'], $inputs['afp']) => null,
+                isset($inputs['afp']) => 'Antigüedad pendiente',
+                isset($inputs['seniority']) => 'AFP pendiente de confirmar',
+                default => 'Antigüedad y AFP pendientes',
+            };
+            if ($pending !== null) {
+                $issues[] = $pending;
+            }
+        }
+        if ($salary === null) {
+            $issues[] = 'Falta el haber básico';
+        }
+        if ($hireDate === null) {
+            $issues[] = 'Falta la fecha de ingreso';
+        }
+        $afpPercent = $profile['afp_percent'] ?? PayrollCalculation::DEFAULT_AFP_PERCENT;
+        $amounts = $this->calculation->calculate($salary, $days, $inputs + ['advance' => $advance], $profile['seniority_base'] ?? '0',
+            $inputs['seniority_percent'] ?? $profile['seniority_percent'] ?? '0', $afpPercent, $profile['afp_tiers'] ?? PayrollCalculation::DEFAULT_AFP_TIERS,
+            (int) $employee->absences, (int) $employee->late);
+
+        return [
+            'employee_id' => (int) $employee->id, 'profile' => $profile, 'inputs' => $inputs, 'afp_percent' => $afpPercent,
+            'issues' => $issues, 'default_days' => $defaultDays, 'absence_days' => (int) $employee->absences,
+            'late_days' => (int) $employee->late, 'late_discount_days' => $amounts['late_discount_days'],
+            'attendance_discount' => $amounts['attendance_discount'], 'attendance_review' => (int) $employee->review,
+            'cells' => array_replace([
+                'number' => $number, 'code' => $employee->employee_code, 'branch' => $employee->branch ?? ($opening['branch'] ?? null),
+                'advance_flag' => $advanceFlag,
+                'document' => $employee->document ?? ($opening['identity_document'] ?? null), 'name' => $employee->full_name,
+                'nationality' => $employee->nationality, 'birth_date' => $employee->date_of_birth, 'sex' => $employee->sex, 'position' => $employee->position,
+                'worked_days' => PayrollCalculation::BASE_DAYS, 'hire_date' => $hireDate,
+                'change' => implode('/', array_filter([$left ? 'R' : '', $joined ? 'I' : ''])),
+                'change_date' => $left ? $departure : ($joined ? $hireDate : null),
+                'salary' => $salary, 'paid_days' => $days, 'seniority_percent' => $profile['seniority_percent'] ?? null,
+                'tax_credit' => $inputs['tax_credit'] ?? '0', 'extra_hours' => $inputs['extra_hours'] ?? '0',
+                'production_bonus' => $inputs['production_bonus'] ?? '0', 'other_bonuses' => $inputs['other_bonuses'] ?? '0',
+                'sunday_days' => $inputs['sunday_days'] ?? '0', 'sunday_pay' => $inputs['sunday_pay'] ?? '0',
+                'rc_iva' => $inputs['rc_iva'] ?? '0', 'advance' => $advance, 'notes' => $inputs['notes'] ?? '',
+            ], array_intersect_key($inputs, GeneratedPayrollWorkbook::COLUMNS), $amounts),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function profile(stdClass $record): array
+    {
+        return [
+            'seniority_base' => $record->seniority_base,
+            'seniority_percent' => $record->seniority_percent,
+            'afp_percent' => $record->afp_percent,
+            'afp_tiers' => json_decode($record->afp_tiers, true, flags: JSON_THROW_ON_ERROR),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function emptyCalculation(): array
+    {
+        return ['rows' => [], 'through' => null, 'review' => 0, 'missing_attendance' => 0, 'pending' => 0];
+    }
+
+    private function reject(string $message): never
+    {
+        throw ValidationException::withMessages(['payroll' => $message]);
     }
 }

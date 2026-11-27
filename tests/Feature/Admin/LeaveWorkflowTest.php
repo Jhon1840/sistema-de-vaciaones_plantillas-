@@ -148,6 +148,36 @@ class LeaveWorkflowTest extends TestCase
         $this->assertSame('1.50', $db::table('leave_requests')->sole()->requested_days);
     }
 
+    public function test_calendar_shows_approved_ranges_with_company_filters(): void
+    {
+        [$actor, $approver, $payload] = $this->fixture();
+        $calendar = route('admin.leave.calendar');
+        $this->actingAs($actor)->get('/admin/leave')->assertSee($calendar);
+        $this->post('/admin/leave', [...$payload, 'start_date' => '2026-11-30', 'end_date' => '2026-12-02', 'half_days' => []])
+            ->assertSessionHasNoErrors();
+        $vacation = DB::table('leave_requests')->sole();
+        DB::table('leave_requests')->where('id', $vacation->id)->update(['area_name' => 'Operaciones']);
+        $this->post('/admin/leave', $payload)->assertSessionHasNoErrors();
+
+        $permission = DB::table('leave_request_types')->where('code', 'permission')->value('id');
+        $reason = DB::table('leave_reasons')->where('request_type_id', $permission)->value('id');
+        $this->post('/admin/leave', [...$payload, 'request_type_id' => $permission, 'reason_id' => $reason])->assertSessionHasNoErrors();
+        $permissionRequest = DB::table('leave_requests')->max('id');
+        $this->actingAs($approver)->post("/admin/leave/{$vacation->id}/decision", ['state' => 'approved'])->assertSessionHasNoErrors();
+        $this->post("/admin/leave/{$permissionRequest}/decision", ['state' => 'approved'])->assertSessionHasNoErrors();
+
+        $this->get($calendar.'?month=2026-11')->assertOk()->assertSee('Noviembre 2026')
+            ->assertViewHas('events', fn (array $events): bool => array_keys($events) === ['2026-11-30', '2026-12-01', '2026-12-02']);
+        $this->get($calendar.'?'.http_build_query([
+            'month' => '2026-12', 'area' => 'Operaciones', 'branch' => $vacation->branch_id,
+            'type' => $payload['request_type_id'], 'reason' => $payload['reason_id'],
+        ]))->assertOk()->assertSee('Ana Paz')->assertSee(route('admin.leave.show', $vacation->id));
+        $this->get($calendar.'?month=2026-11&type=all&reason='.$reason)->assertOk()
+            ->assertViewHas('events', fn (array $events): bool => $events['2026-11-27'][0]->id === $permissionRequest);
+        $this->get($calendar.'?month=2026-12&area=Otra')->assertOk()->assertViewHas('events', []);
+        $this->actingAs(User::factory()->create())->get($calendar)->assertForbidden();
+    }
+
     private function fixture(): array
     {
         config(['workforce.company_code' => 'LATCO']);

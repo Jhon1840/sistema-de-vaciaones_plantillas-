@@ -3,6 +3,7 @@
         <x-filament::section heading="Importar marcaciones">
             <form method="post" action="{{ route('admin.attendance.store') }}" enctype="multipart/form-data" class="workforce-stack">
                 @csrf
+                <p class="workforce-attendance-guide"><strong>Vinculación por código.</strong> La columna <code>ID_codEMP</code> debe coincidir con el código de la ficha del empleado. El CI del Excel se ignora.</p>
                 <div class="workforce-grid">
                     <x-workforce.input label="Mes de las marcaciones" name="period" type="month" :value="old('period', $period)" required />
                     <x-workforce.input label="Fecha de corte (opcional)" name="through" type="date" :value="old('through')" />
@@ -17,12 +18,13 @@
         </x-filament::section>
     @endcan
 
-    <x-filament::section heading="Resumen por empleado">
+    <x-filament::section heading="Resumen por empleado" class="workforce-attendance-summary">
         <form method="get" action="{{ route('admin.attendance.index') }}" class="workforce-actions">
             <x-workforce.input label="Mes" name="period" type="month" :value="$period" required />
-            <x-workforce.input label="Empleado" name="q" :value="$filters['q'] ?? ''" placeholder="Nombre o código" maxlength="100" />
+            <x-workforce.input label="Buscar empleado" name="q" :value="$filters['q'] ?? ''" placeholder="Código o nombre" maxlength="100" />
             <x-workforce.select label="Sucursal" name="branch" :options="$branches" :selected="$filters['branch'] ?? null" placeholder="Todas" />
             <x-filament::button type="submit">Aplicar filtros</x-filament::button>
+            <x-filament::button tag="a" color="gray" :href="route('admin.attendance.index', ['period' => $period])">Limpiar</x-filament::button>
         </form>
         @if ($month)
             <p class="workforce-muted">
@@ -30,23 +32,24 @@
                 Cada 3 días con tardanza generan 1 día de descuento.
             </p>
             @if ($month->identity_warnings)
-                <p class="workforce-notice" role="status">Revisa los días con observaciones. {{ $month->identity_warnings }} empleados tienen marcaciones cuyo CI difiere de la ficha.</p>
+                <p class="workforce-notice" role="status">Esta importación se hizo con la regla anterior. Volver a cargar el Excel original con el mismo corte recalcula las observaciones por código y conserva las correcciones manuales.</p>
             @endif
             <div class="workforce-table-wrap">
                 <table class="workforce-table">
                     <thead>
-                        <tr><th>Empleado</th><th>Sucursal</th><th>Días tarde</th><th>Faltas</th><th>Minutos tarde</th><th>Días de descuento</th><th>Días con salida anticipada</th><th>Días por revisar</th></tr>
+                        <tr><th>Código</th><th>Empleado</th><th>Sucursal</th><th>Días tarde</th><th>Faltas</th><th>Minutos tarde</th><th>Días de descuento</th><th>Días con salida anticipada</th><th>Días por revisar</th></tr>
                     </thead>
                     <tbody>
                         @forelse ($rows as $row)
                             <tr>
-                                <td><a href="{{ route('admin.attendance.index', ['period' => $period, ...$filters, 'employee' => $row->id]) }}#attendance-detail">{{ $row->employee_name }}</a> <span class="workforce-muted">{{ $row->employee_code }}</span></td>
+                                <td><code class="workforce-attendance-code">{{ $row->employee_code }}</code></td>
+                                <td><a href="{{ route('admin.attendance.index', ['period' => $period, ...$filters, 'page' => $rows->currentPage() > 1 ? $rows->currentPage() : null, 'employee' => $row->id]) }}#attendance-detail">{{ $row->employee_name }}</a></td>
                                 <td>{{ $row->branches ?? 'Sin asignación' }}</td>
                                 <td>{{ $row->late_days }}</td><td>{{ $row->absent_days }}</td><td>{{ $row->late_minutes }}</td>
                                 <td>{{ $row->discount_days }}</td><td>{{ $row->early_days }}</td><td>{{ $row->review_days }}</td>
                             </tr>
                         @empty
-                            <tr><td colspan="8">No se encontraron empleados para estos filtros.</td></tr>
+                            <tr><td colspan="9">No se encontraron empleados para estos filtros.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
@@ -60,7 +63,7 @@
     </x-filament::section>
 
     @if ($details !== null)
-        <div id="attendance-detail">
+        <div id="attendance-detail" class="workforce-attendance-summary">
             <x-filament::section :heading="'Detalle diario · '.$employee->employee_name">
                 <div class="workforce-table-wrap">
                     <table class="workforce-table">

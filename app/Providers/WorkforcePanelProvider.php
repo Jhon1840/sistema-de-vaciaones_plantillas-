@@ -60,7 +60,6 @@ final class WorkforcePanelProvider extends PanelProvider
             ->authMiddleware(['auth', EnsureActiveUser::class, 'verified'], isPersistent: true)
             ->navigationItems([
                 $this->link('Empleados', 'admin.employees.index', 'employees.view', Heroicon::OutlinedUsers, 'admin.employees.*', 10),
-                $this->link('Importar empleados', 'admin.employees.import', 'employees.import', Heroicon::OutlinedArrowUpTray, 'admin.employees.import', 20),
                 $this->link('Licencias', 'admin.leave.index', 'leave.view', Heroicon::OutlinedCalendarDays, 'admin.leave.*', 30),
                 $this->link('Asistencia', 'admin.attendance.index', 'attendance.view', Heroicon::OutlinedClock, 'admin.attendance.*', 35),
                 $this->link('Planillas', 'admin.payroll.index', 'payroll.view', Heroicon::OutlinedDocumentText, 'admin.payroll.*', 40),
@@ -77,7 +76,6 @@ final class WorkforcePanelProvider extends PanelProvider
         return NavigationItem::make($label)->icon($icon)->sort($sort)
             ->url(fn (): string => route($route))
             ->visible(fn (): bool => Gate::allows($permission))
-            ->isActiveWhen(fn (): bool => request()->routeIs($pattern)
-                && ($route !== 'admin.employees.index' || ! request()->routeIs('admin.employees.import')));
+            ->isActiveWhen(fn (): bool => request()->routeIs($pattern));
     }
 }

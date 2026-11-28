@@ -6,9 +6,12 @@ use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use stdClass;
+use Throwable;
 
 final class MonthlyPayrollPeriod
 {
@@ -18,6 +21,8 @@ final class MonthlyPayrollPeriod
         private MonthlyPayrollUpload $upload,
         private PayrollCalculation $calculation,
         private AdminAudit $audit,
+        private CommissionWorkbook $commissionWorkbook,
+        private PayrollImportService $imports,
     ) {}
 
     public function start(string $month): CarbonImmutable
@@ -121,6 +126,74 @@ final class MonthlyPayrollPeriod
         abort_unless(isset(GeneratedPayrollWorkbook::COLUMNS[$field]), 404);
         validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field)]])->validate();
         $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
+    }
+
+    public function importCommissions(UploadedFile $file, int $companyId, CarbonImmutable $start, int $actor): void
+    {
+        ['sheet' => $sheet, 'rows' => $rows] = $this->commissionWorkbook->read($file->getPathname());
+        $sourcePath = null;
+        try {
+            DB::transaction(function () use ($file, $companyId, $start, $actor, $sheet, $rows, &$sourcePath): void {
+                $period = $this->lockOpenPeriod($companyId, $start);
+                $employees = $this->employees($companyId, $start)->pluck('e.id', 'e.employee_code');
+                foreach ($rows as $row) {
+                    if (! $employees->has($row['code'])) {
+                        throw ValidationException::withMessages([
+                            'file' => "Fila {$row['row_number']}: el empleado {$row['code']} no figura en la planilla de este mes.",
+                        ]);
+                    }
+                }
+
+                $batch = $this->imports->registerSource(
+                    $companyId, $actor, $file->getClientOriginalName(), 'xlsx', $file->getContent(), PayrollImportService::COMMISSIONS,
+                );
+                $sourcePath = DB::table('import_batches')->where('id', $batch)->value('storage_path');
+                $now = now('UTC');
+                foreach (array_chunk($rows, 250) as $chunk) {
+                    DB::table('import_rows')->insert(array_map(fn (array $row): array => [
+                        'batch_id' => $batch,
+                        'row_number' => $row['row_number'],
+                        'external_key' => $row['code'],
+                        'employee_id' => $employees->get($row['code']),
+                        'row_data_json' => json_encode(['amount' => $row['amount']], JSON_THROW_ON_ERROR),
+                        'status' => 'IMPORTED',
+                        'processed_at' => $now,
+                    ], $chunk));
+                }
+                DB::table('import_batches')->where('id', $batch)->update([
+                    'payroll_period_id' => $period->id,
+                    'source_sheet' => $sheet,
+                    'status' => 'COMMITTED',
+                    'committed_at' => $now,
+                    'total_rows' => count($rows),
+                    'accepted_rows' => count($rows),
+                    'valid_rows' => count($rows),
+                    'imported_rows' => count($rows),
+                ]);
+            });
+        } catch (Throwable $exception) {
+            if (is_string($sourcePath)) {
+                Storage::disk('local')->delete($sourcePath);
+            }
+
+            throw $exception;
+        }
+    }
+
+    /** @return list<stdClass> */
+    public function commissionHistory(int $companyId, CarbonImmutable $start): array
+    {
+        return array_values($this->commissionBatches($companyId)
+            ->where('b.payroll_period_id', $this->period($companyId, $start)->select('id'))
+            ->join('users as uploader', 'uploader.id', '=', 'b.actor_user_id')
+            ->orderByDesc('b.id')->get(['b.original_filename', 'b.source_uploaded_at', 'uploader.name as uploaded_by'])->all());
+    }
+
+    private function commissionBatches(int $companyId): Builder
+    {
+        return DB::table('import_batches as b')->where([
+            'b.company_id' => $companyId, 'b.import_type' => PayrollImportService::COMMISSIONS, 'b.status' => 'COMMITTED',
+        ]);
     }
 
     /**
@@ -285,6 +358,9 @@ final class MonthlyPayrollPeriod
             ->selectRaw("d.employee_id, count(*) filter (where d.status = 'absent') as absences,
                 count(*) filter (where d.late_minutes > 0) as late,
                 count(*) filter (where d.status = 'review' or d.incomplete_punches) as review");
+        $commissions = DB::table('import_rows')
+            ->where('batch_id', $this->commissionBatches($companyId)->where('b.payroll_period_id', $periodId)->latest('b.id')->limit(1)->select('b.id'))
+            ->selectRaw("employee_id, row_data_json->>'amount' as amount");
 
         $employees = $this->employees($companyId, $start)
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
@@ -293,6 +369,7 @@ final class MonthlyPayrollPeriod
             ->leftJoin('employee_payroll_profiles as settings', 'settings.employee_id', '=', 'e.id')
             ->leftJoinSub($opening, 'opening', 'opening.employee_id', '=', 'e.id')
             ->leftJoinSub($attendance, 'att', 'att.employee_id', '=', 'e.id')
+            ->leftJoinSub($commissions, 'commission', 'commission.employee_id', '=', 'e.id')
             ->leftJoin('attendance_months as coverage', fn (JoinClause $join) => $join->on('coverage.company_id', '=', 'e.company_id')
                 ->where('coverage.month_start', $start->toDateString()))
             ->leftJoin('monthly_payroll_inputs as changes', fn (JoinClause $join) => $join->on('changes.employee_id', '=', 'e.id')
@@ -302,7 +379,7 @@ final class MonthlyPayrollPeriod
                 'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.name as branch', 'j.name as position',
                 'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
                 'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'coverage.through_date',
-                'opening.row_number as opening_row_number', 'opening.advance_flag',
+                'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
             ])
             ->selectRaw("coalesce(p.reported_salary, opening.historical_haber_basico) as salary,
                 nullif(concat_ws('-', nullif(e.identity_document, ''), nullif(e.identity_complement, '')), '') as document,
@@ -330,6 +407,7 @@ final class MonthlyPayrollPeriod
     {
         $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
         $inputs = json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $effectiveInputs = $employee->commission_amount === null ? $inputs : array_replace($inputs, ['other_bonuses' => $employee->commission_amount]);
         $profile = $employee->seniority_base === null ? null : $this->profile($employee);
         $salary = $inputs['salary'] ?? $employee->salary;
         $hireDate = $inputs['hire_date'] ?? $employee->hire_date;
@@ -364,12 +442,13 @@ final class MonthlyPayrollPeriod
             $issues[] = 'Falta la fecha de ingreso';
         }
         $afpPercent = $profile['afp_percent'] ?? PayrollCalculation::DEFAULT_AFP_PERCENT;
-        $amounts = $this->calculation->calculate($salary, $days, $inputs + ['advance' => $advance], $profile['seniority_base'] ?? '0',
+        $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance], $profile['seniority_base'] ?? '0',
             $inputs['seniority_percent'] ?? $profile['seniority_percent'] ?? '0', $afpPercent, $profile['afp_tiers'] ?? PayrollCalculation::DEFAULT_AFP_TIERS,
             (int) $employee->absences, (int) $employee->late);
 
         return [
             'employee_id' => (int) $employee->id, 'profile' => $profile, 'inputs' => $inputs, 'afp_percent' => $afpPercent,
+            'commission_amount' => $employee->commission_amount,
             'issues' => $issues, 'default_days' => $defaultDays, 'absence_days' => (int) $employee->absences,
             'late_days' => (int) $employee->late, 'late_discount_days' => $amounts['late_discount_days'],
             'attendance_discount' => $amounts['attendance_discount'], 'attendance_review' => (int) $employee->review,
@@ -386,7 +465,7 @@ final class MonthlyPayrollPeriod
                 'production_bonus' => $inputs['production_bonus'] ?? '0', 'other_bonuses' => $inputs['other_bonuses'] ?? '0',
                 'sunday_days' => $inputs['sunday_days'] ?? '0', 'sunday_pay' => $inputs['sunday_pay'] ?? '0',
                 'rc_iva' => $inputs['rc_iva'] ?? '0', 'advance' => $advance, 'notes' => $inputs['notes'] ?? '',
-            ], array_intersect_key($inputs, GeneratedPayrollWorkbook::COLUMNS), $amounts),
+            ], array_intersect_key($effectiveInputs, GeneratedPayrollWorkbook::COLUMNS), $amounts),
         ];
     }
 

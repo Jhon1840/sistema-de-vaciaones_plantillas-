@@ -4,16 +4,23 @@ namespace Tests\Feature\Database;
 
 use App\Livewire\MonthlyPayroll;
 use App\Models\User;
+use App\Services\CommissionWorkbook;
+use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\PayrollImportService;
 use Filament\Forms\Components\ToggleButtons;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Livewire\Features\SupportFileUploads\FileUploadConfiguration;
+use Livewire\Features\SupportFileUploads\FileUploadController;
 use Livewire\Livewire;
+use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\XLSX\Reader;
+use OpenSpout\Writer\XLSX\Writer;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Tests\TestCase;
 
@@ -242,6 +249,128 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll->saveInputs($company, $december, $employee, $admin->id, ['paid_days' => '10']);
     }
 
+    public function test_commissions_replace_the_previous_file_preserving_manual_bonuses_and_history(): void
+    {
+        $this->freezeAt('2026-11-29 16:00:00');
+        $admin = $this->administrativeUser(['name' => 'Primera administradora']);
+        [$company, $employee] = $this->opening($admin);
+        foreach (['010', '11'] as $code) {
+            $id = DB::table('employees')->insertGetId([
+                'company_id' => $company, 'employee_code' => $code, 'document_type' => 'CI',
+                'first_name' => 'Empleado '.$code, 'first_surname' => 'Demo', 'status' => 'ACTIVE', 'hire_date' => '2020-01-01',
+            ]);
+            DB::table('employee_profiles')->insert(['employee_id' => $id, 'reported_salary' => '3000.00']);
+        }
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $payroll->saveInputs($company, $month, $employee, $admin->id, ['other_bonuses' => '75.00', 'notes' => 'Se conserva']);
+        foreach (DB::table('employees')->pluck('id') as $id) {
+            $payroll->saveProfile($company, $month, $id, $admin->id, [
+                'seniority_base' => '0', 'seniority_percent' => '0', 'afp_percent' => '12.71',
+            ]);
+        }
+
+        $url = '/admin/payroll/month/2026-11';
+        $this->actingAs($admin)->get($url)->assertOk()->assertSee('Subir documento de comisiones');
+        $first = $this->commissionFile('primero.xlsx', [['009', 100.005], ['010', 225]]);
+        config(['livewire.temporary_file_upload.cleanup' => false]);
+        FileUploadConfiguration::storage();
+        $paths = (new FileUploadController)->validateAndStore([$first], FileUploadConfiguration::disk());
+        Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
+            ->call('mountAction', 'uploadCommissions')
+            ->call('_finishUpload', 'mountedActions.0.data.file', $paths->all(), true)
+            ->call('callMountedAction')->assertHasNoErrors()
+            ->assertSee('Subir otro documento de comisiones')->assertSee('primero.xlsx')->assertSee('100.01');
+        $rows = array_column(array_column($payroll->preview($company, $month)['rows'], 'cells'), null, 'code');
+        $this->assertSame('3100.01', $rows['009']['gross']);
+        $this->assertSame('225.00', $rows['010']['other_bonuses']);
+
+        $secondAdmin = $this->administrativeUser(['name' => 'Segundo administrador']);
+        $this->freezeAt('2026-11-29 17:15:00');
+        $this->actingAs($secondAdmin);
+        $second = $this->commissionFile('reemplazo.xlsx', [['010', 0], [11, 127.345]]);
+        $payroll->importCommissions($second, $company, $month, $secondAdmin->id);
+        $preview = $payroll->preview($company, $month);
+        $rows = array_column(array_column($preview['rows'], 'cells'), null, 'code');
+        $this->assertSame('75.00', $rows['009']['other_bonuses']);
+        $this->assertSame('Se conserva', $rows['009']['notes']);
+        $this->assertSame('0.00', $rows['010']['other_bonuses']);
+        $this->assertSame('127.35', $rows['11']['other_bonuses']);
+        $history = DB::table('import_batches')->where('import_type', PayrollImportService::COMMISSIONS)->orderBy('id')->get();
+        $this->assertSame([$admin->id, $secondAdmin->id], $history->pluck('actor_user_id')->all());
+        foreach ($history as $batch) {
+            Storage::disk('local')->assertExists($batch->storage_path);
+        }
+        $this->get($url)->assertOk()->assertSeeInOrder(['reemplazo.xlsx', 'Segundo administrador', '29/11/2026 17:15', 'Vigente',
+            'primero.xlsx', 'Primera administradora', '29/11/2026 16:00', 'Reemplazado']);
+
+        foreach ([[['009', 100], ['009', 1]], [['010', 100], ['no-existe', 1]], [['010', 100], ['009', 'incorrecto']]] as $invalidRows) {
+            $invalid = $this->commissionFile('invalido.xlsx', $invalidRows);
+            try {
+                $payroll->importCommissions($invalid, $company, $month, $secondAdmin->id);
+                $this->fail('La carga inválida debía rechazarse.');
+            } catch (ValidationException $exception) {
+                $this->assertArrayHasKey('file', $exception->errors());
+            }
+        }
+        $this->assertSame($preview['rows'], $payroll->preview($company, $month)['rows']);
+        $this->assertCount(2, $payroll->commissionHistory($company, $month));
+
+        $download = $this->get($url.'/report')->assertDownload('planilla-2026-11.xlsx')->baseResponse;
+        $this->assertInstanceOf(BinaryFileResponse::class, $download);
+        $reader = new Reader;
+        $path = $download->getFile()->getPathname();
+        $reader->open($path);
+        try {
+            $exported = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                foreach ($sheet->getRowIterator() as $row) {
+                    $exported[] = $row->toArray();
+                }
+            }
+            $column = array_search(GeneratedPayrollWorkbook::COLUMNS['other_bonuses'], $exported[0], true);
+            $this->assertNotFalse($column);
+            $this->assertEquals(127.35, array_column($exported, null, 1)['11'][$column]);
+        } finally {
+            $reader->close();
+            unlink($path);
+        }
+
+        $payroll->close($company, $month, $secondAdmin->id, $payroll->fingerprint($preview));
+        $this->get($url)->assertOk()->assertSee('Historial de comisiones')->assertSee('reemplazo.xlsx')
+            ->assertDontSee('Subir otro documento de comisiones');
+        $this->expectExceptionMessage('El período ya se cerró.');
+        $payroll->importCommissions($second, $company, $month, $secondAdmin->id);
+    }
+
+    public function test_commissions_follow_the_previous_month_deadline(): void
+    {
+        $this->freezeAt('2026-12-05 23:59:59');
+        $admin = $this->administrativeUser();
+        [$company] = $this->opening($admin);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $file = $this->commissionFile('comisiones.xlsx', [['009', 150]]);
+        $this->actingAs($admin)->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('Subir documento de comisiones');
+        $payroll->importCommissions($file, $company, $month, $admin->id);
+
+        $this->freezeAt('2026-12-06 00:00:00');
+        $this->get('/admin/payroll/month/2026-11')->assertOk()
+            ->assertSee('comisiones.xlsx')->assertDontSee('Subir otro documento de comisiones');
+        $this->expectExceptionMessage('El período está fuera del plazo de edición y cierre.');
+        $payroll->importCommissions($file, $company, $month, $admin->id);
+    }
+
+    public function test_supplied_commission_workbook_rejects_the_duplicate_rows(): void
+    {
+        $path = base_path('resources/excel/FORMATO DE COMSIONES (2).xlsx');
+        if (! is_file($path)) {
+            $this->markTestSkipped('El archivo original se conserva fuera del repositorio.');
+        }
+        $this->expectExceptionMessage('Filas 21 y 22');
+        app(CommissionWorkbook::class)->read($path);
+    }
+
     public function test_view_only_user_cannot_submit_edit_or_close_or_download(): void
     {
         $this->freezeAt('2026-11-28 10:00:00');
@@ -257,12 +386,14 @@ class MonthlyPayrollCloseTest extends TestCase
         DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => 'payroll.view']);
         DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $viewer->id]);
         $this->actingAs($viewer)->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('En vivo')
-            ->assertDontSee('Cerrar mes')->assertDontSee('Novedades')->assertDontSee('LIQUIDO PAGABLE');
+            ->assertDontSee('Cerrar mes')->assertDontSee('Novedades')->assertDontSee('LIQUIDO PAGABLE')
+            ->assertDontSee('Subir documento de comisiones')->assertDontSee('Historial de comisiones');
         $this->get('/admin/payroll/month/2026-11/report')->assertForbidden();
 
         $livewire = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11']);
         $livewire->call('mountAction', 'editInputs', ['employee' => $employee])->assertSet('mountedActions.0.name', null);
         $livewire->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'afp'])->assertSet('mountedActions.0.name', null);
+        $livewire->call('mountAction', 'uploadCommissions')->assertSet('mountedActions.0.name', null);
         $livewire->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($payroll->preview($company, $month))])
             ->assertSet('mountedActions.0.name', null);
         $this->assertDatabaseCount('monthly_payroll_inputs', 0);
@@ -298,5 +429,22 @@ class MonthlyPayrollCloseTest extends TestCase
     private function freezeAt(string $time): void
     {
         $this->travelTo(Carbon::parse($time, MonthlyPayrollPeriod::ZONE));
+    }
+
+    private function commissionFile(string $name, array $rows): UploadedFile
+    {
+        $path = tempnam(sys_get_temp_dir(), 'commission-');
+        $writer = new Writer;
+        $writer->openToFile($path);
+        $writer->addRow(Row::fromValues(['cod empleado', 'Sucursal', 'nombre', 'LINEA', 'porcentaje de comision', 'sueldo total']));
+        foreach ($rows as [$code, $amount]) {
+            $writer->addRow(Row::fromValues([$code, 'Sucursal demo', 'Empleado demo', 'Línea demo', 1, $amount]));
+        }
+        $writer->close();
+        try {
+            return UploadedFile::fake()->createWithContent($name, file_get_contents($path));
+        } finally {
+            unlink($path);
+        }
     }
 }

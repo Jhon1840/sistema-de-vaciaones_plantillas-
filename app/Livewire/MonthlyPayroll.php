@@ -142,6 +142,33 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             });
     }
 
+    public function uploadCommissionsAction(): Action
+    {
+        return Action::make('uploadCommissions')
+            ->authorize('access.manage')
+            ->modalHeading(fn (): string => 'Cargar comisiones de '.$this->monthLabel())
+            ->modalDescription('El archivo reemplazará la carga de comisiones vigente de este mes.')
+            ->modalSubmitActionLabel('Subir documento')
+            ->schema([
+                FileUpload::make('file')->label('Archivo Excel')
+                    ->helperText('Usa el formato de comisiones con las columnas «cod empleado» y «sueldo total».')
+                    ->required()->storeFiles(false)->maxSize(10240)->rules(['mimes:xlsx']),
+            ])
+            ->action(function (array $data, Action $action): void {
+                Gate::authorize('access.manage');
+                $payroll = app(MonthlyPayrollPeriod::class);
+                try {
+                    $payroll->importCommissions($data['file'], app(OperatingCompany::class)->id(),
+                        $payroll->start($this->selectedMonth()), (int) auth()->id());
+                } catch (ValidationException $exception) {
+                    Notification::make()->danger()->title($exception->getMessage())->send();
+                    $action->halt();
+                }
+
+                Notification::make()->success()->title('Comisiones cargadas.')->send();
+            });
+    }
+
     public function editInputsAction(): Action
     {
         $fields = [];
@@ -155,6 +182,9 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             $field = $this->decimalField($key, $label, $maximum)->minValue($minimum);
             if ($key === 'paid_days') {
                 $field->helperText('Deja el campo vacío para usar los días calculados según las fechas de alta y baja.');
+            }
+            if ($key === 'other_bonuses') {
+                $field->helperText('Si el empleado figura en el Excel de comisiones vigente, se muestra el importe del archivo.');
             }
             $fields[] = $field;
         }
@@ -286,6 +316,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
 
         return view('livewire.monthly-payroll', [
             'preview' => $preview,
+            'commissionHistory' => Gate::allows('access.manage') ? $payroll->commissionHistory(app(OperatingCompany::class)->id(), $start) : [],
             'monthLabel' => $this->monthLabel(),
             'canSeeDetails' => $canSeeDetails,
             'deadline' => $payroll->deadline($start)->format('d/m/Y'),

@@ -19,6 +19,13 @@
                     </x-filament::button>
                 @endif
             @endcan
+            @can('access.manage')
+                @if ($preview['status'] === 'open')
+                    <x-filament::button type="button" icon="heroicon-o-arrow-up-tray" wire:click="mountAction('uploadCommissions')">
+                        {{ $commissionHistory ? 'Subir otro documento de comisiones' : 'Subir documento de comisiones' }}
+                    </x-filament::button>
+                @endif
+            @endcan
             @can('payroll.close')
                 @if ($preview['status'] === 'open' && $preview['rows'])
                     <x-filament::button type="button" color="warning" icon="heroicon-o-lock-closed"
@@ -64,6 +71,29 @@
             <p>Completa la carga inicial para generar las planillas.</p>
             @break
     @endswitch
+
+    @if ($commissionHistory)
+        <details class="workforce-stack">
+            <summary>Historial de comisiones</summary>
+            <div class="workforce-table-wrap">
+                <table class="workforce-table">
+                    <thead>
+                        <tr><th scope="col">Archivo</th><th scope="col">Cargado por</th><th scope="col">Fecha y hora</th><th scope="col">Estado</th></tr>
+                    </thead>
+                    <tbody>
+                        @foreach ($commissionHistory as $upload)
+                            <tr>
+                                <td>{{ $upload->original_filename }}</td>
+                                <td>{{ $upload->uploaded_by }}</td>
+                                <td>{{ \Carbon\CarbonImmutable::parse($upload->source_uploaded_at, 'UTC')->setTimezone(\App\Services\MonthlyPayrollPeriod::ZONE)->format('d/m/Y H:i') }}</td>
+                                <td>{{ $loop->first ? 'Vigente' : 'Reemplazado' }}</td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </details>
+    @endif
 
     @if ($preview['rows'] && $canSeeDetails)
         @php($canEdit = $preview['status'] === 'open' && auth()->user()->can('payroll.edit'))

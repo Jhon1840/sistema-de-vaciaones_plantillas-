@@ -15,12 +15,15 @@ use Throwable;
  */
 class PayrollImportService
 {
+    public const COMMISSIONS = 'COMMISSIONS';
+
     public function registerSource(
         int $companyId,
         int $actorUserId,
         string $filename,
         string $format,
         string $contents,
+        string $importType = 'SALARY',
     ): int {
         $disk = Storage::disk('local');
         $path = 'payroll-imports/'.Str::uuid().'.source';
@@ -29,7 +32,7 @@ class PayrollImportService
         }
 
         try {
-            return DB::transaction(function () use ($companyId, $actorUserId, $filename, $format, $contents, $path): int {
+            return DB::transaction(function () use ($companyId, $actorUserId, $filename, $format, $contents, $path, $importType): int {
                 $companyExists = DB::table('companies')->where('id', $companyId)->exists();
                 $actorExists = DB::table('users')->where('id', $actorUserId)->exists();
                 if (! $companyExists || ! $actorExists) {
@@ -38,8 +41,8 @@ class PayrollImportService
 
                 return (int) DB::table('import_batches')->insertGetId([
                     'company_id' => $companyId,
-                    'import_type' => 'SALARY',
-                    'original_filename' => basename($filename),
+                    'import_type' => $importType,
+                    'original_filename' => Str::substr(basename(str_replace('\\', '/', $filename)), 0, 255),
                     'file_checksum' => hash('sha256', $contents),
                     'storage_path' => $path,
                     'status' => 'UPLOADED',

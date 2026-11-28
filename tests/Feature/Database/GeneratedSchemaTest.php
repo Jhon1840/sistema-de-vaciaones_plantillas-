@@ -21,8 +21,9 @@ class GeneratedSchemaTest extends TestCase
         }
 
         $foreignKeys = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        // Includes constraints added by employee, leave, attendance, and live payroll migrations.
-        $this->assertSame(162 + $this->openingRosterKeys(), (int) $foreignKeys[0]->count);
+        // Includes constraints added by employee, leave, attendance, and payroll migrations.
+        $this->assertSame(163 + $this->openingRosterKeys(), (int) $foreignKeys[0]->count);
+        $this->assertContains('import_batches_payroll_period_id_foreign', array_column(Schema::getForeignKeys('import_batches'), 'name'));
     }
 
     public function test_foreign_key_migration_rolls_back_and_can_be_reapplied(): void
@@ -32,11 +33,11 @@ class GeneratedSchemaTest extends TestCase
         $migration->down();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
         // Foreign keys from other migrations remain installed.
-        $this->assertSame(26 + $this->openingRosterKeys(), (int) $count[0]->count);
+        $this->assertSame(27 + $this->openingRosterKeys(), (int) $count[0]->count);
 
         $migration->up();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        $this->assertSame(162 + $this->openingRosterKeys(), (int) $count[0]->count);
+        $this->assertSame(163 + $this->openingRosterKeys(), (int) $count[0]->count);
     }
 
     private function openingRosterKeys(): int

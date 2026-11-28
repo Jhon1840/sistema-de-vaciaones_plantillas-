@@ -33,13 +33,31 @@ class MonthlyPayrollCloseTest extends TestCase
         $this->assertSame('1929.50', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'gross', null);
 
-        $this->actingAs($admin)->get("/admin/employees/{$employee}/edit")->assertOk()->assertSee('Tipo de anticipo');
+        $this->actingAs($admin)->get("/admin/employees/{$employee}/edit")->assertOk()
+            ->assertSee('Tipo de anticipo')->assertSee('Quincena')
+            ->assertSee('type="radio" name="advance_flag" value="NA"', escape: false)
+            ->assertSee('type="radio" name="advance_flag" value="QUINCENAL"', escape: false);
+        $this->put("/admin/employees/{$employee}", [
+            'full_name' => 'Demo Ana', 'status' => 'ACTIVE', 'advance_flag' => 'INVALIDO',
+        ])->assertSessionHasErrors('advance_flag');
+        $this->put("/admin/employees/{$employee}", [
+            'full_name' => 'Demo Ana', 'status' => 'ACTIVE', 'advance_flag' => 'NA',
+        ])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('employee_profiles', ['employee_id' => $employee, 'advance_flag' => 'NA']);
         $this->put("/admin/employees/{$employee}", [
             'full_name' => 'Demo Ana', 'status' => 'ACTIVE', 'advance_flag' => 'QUINCENAL', 'default_advance' => '100',
         ])->assertSessionHasNoErrors();
         $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
         $this->assertSame('QUINCENAL', $cells['advance_flag']);
         $this->assertSame('100.00', $cells['advance']);
+
+        $this->put("/admin/employees/{$employee}", [
+            'full_name' => 'Demo Ana', 'status' => 'ACTIVE', 'advance_flag' => '',
+        ])->assertSessionHasErrors('advance_flag');
+        $this->assertDatabaseHas('employee_profiles', ['employee_id' => $employee, 'advance_flag' => 'QUINCENAL']);
+        $this->put("/admin/employees/{$employee}", [
+            'full_name' => 'Demo Ana', 'status' => 'ACTIVE',
+        ])->assertSessionHasNoErrors();
 
         $component = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
             ->assertDontSee('workforce-payroll-row-actions')
@@ -52,7 +70,7 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll->saveCell($company, $month, $employee, $admin->id, 'advance', '0');
         $component->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'advance_flag'])
             ->assertSchemaComponentExists('value', checkComponentUsing: fn (ToggleButtons $field): bool => $field->isGrouped()
-                && $field->getOptions() === ['QUINCENAL' => 'Quinceno', 'NA' => 'NA'])
+                && $field->getOptions() === ['NA' => 'NA', 'QUINCENAL' => 'Quincena'])
             ->assertSet('mountedActions.0.data.value', 'QUINCENAL')
             ->set('mountedActions.0.data.value', 'INVALIDO')->call('callMountedAction')
             ->assertHasErrors(['mountedActions.0.data.value' => 'in'])

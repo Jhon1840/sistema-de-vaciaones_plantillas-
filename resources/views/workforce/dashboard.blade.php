@@ -8,6 +8,7 @@
             ['employees.view', 'Empleados', 'admin.employees.index'],
             ['leave.view', 'Licencias', 'admin.leave.index'],
             ['payroll.view', 'Planillas', 'admin.payroll.index'],
+            ['access.manage', 'Cuentas', 'admin.accounts.index'],
             ['access.manage', 'Accesos', 'admin.access.index'],
         ] as [$permission, $label, $route])
             @can($permission)

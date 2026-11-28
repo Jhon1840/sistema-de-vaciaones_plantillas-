@@ -19,7 +19,7 @@
         <div class="workforce-calendar-toolbar">
             <div>
                 <h2 id="leave-calendar-month">{{ Illuminate\Support\Str::ucfirst($month->isoFormat('MMMM YYYY')) }}</h2>
-                <p>Solicitudes aprobadas</p>
+                <p>Solicitudes aprobadas y feriados</p>
             </div>
             <nav class="workforce-actions" aria-label="Cambiar mes">
                 <x-filament::button tag="a" color="gray" size="sm" icon="heroicon-o-chevron-left" :href="route('admin.leave.calendar', [...$filters, 'month' => $month->subMonth()->format('Y-m')])">Anterior</x-filament::button>
@@ -32,7 +32,7 @@
             <p class="workforce-calendar-empty">No hay solicitudes aprobadas para las fechas y los filtros seleccionados.</p>
         @endif
 
-        <div class="workforce-calendar-scroll" role="region" aria-label="Días y solicitudes aprobadas" tabindex="0">
+        <div class="workforce-calendar-scroll" role="region" aria-label="Días, solicitudes aprobadas y feriados" tabindex="0">
             <table class="workforce-calendar-grid" aria-labelledby="leave-calendar-month">
                 <thead>
                     <tr>
@@ -52,6 +52,12 @@
                                 ])>
                                     <div class="workforce-calendar-day">
                                         <time datetime="{{ $day->toDateString() }}" aria-label="{{ $day->isoFormat('dddd D [de] MMMM [de] YYYY') }}" @if ($day->isSameDay($today)) aria-current="date" @endif>{{ $day->day }}</time>
+                                        @foreach ($holidays[$day->toDateString()] ?? [] as $holiday)
+                                            <div class="workforce-calendar-event workforce-calendar-event-holiday">
+                                                <strong>{{ $holiday['label'] }}</strong>
+                                                <span>Feriado @if ($holiday['branches']) · {{ $holiday['branches'] }} @endif</span>
+                                            </div>
+                                        @endforeach
                                         @foreach (array_slice($entries, 0, 3) as $event)
                                             @include('admin.leave.calendar-event', ['event' => $event])
                                         @endforeach

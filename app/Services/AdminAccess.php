@@ -26,7 +26,7 @@ final class AdminAccess
         'vacations.adjust' => 'Ajustar vacaciones',
         'leave.view' => 'Consultar solicitudes de licencias',
         'leave.create' => 'Registrar solicitudes de licencias',
-        'leave.decide' => 'Resolver solicitudes de licencias',
+        'leave.decide' => 'Resolver y cancelar solicitudes de licencias',
         'employees.import' => 'Importar empleados',
         'attendance.view' => 'Consultar asistencia',
         'attendance.import' => 'Importar marcaciones de asistencia',
@@ -69,7 +69,34 @@ final class AdminAccess
     {
         return DB::table('role_user')->join('users', 'users.id', '=', 'role_user.user_id')
             ->where('role_id', $roleId)->where('users.id', '!=', $except)
-            ->where('users.active', true)->whereNotNull('users.email_verified_at')->exists();
+            ->where('users.active', true)->whereNotNull('users.email_verified_at')->whereNull('users.deleted_at')->exists();
+    }
+
+    /** @return list<int> */
+    public function roleIds(User $user): array
+    {
+        return array_values(DB::table('role_user')->where('user_id', $user->id)->orderBy('role_id')->pluck('role_id')
+            ->map(fn ($id): int => (int) $id)->all());
+    }
+
+    /**
+     * @param  list<int>  $before
+     * @param  list<int>  $after
+     */
+    public function syncRoles(User $user, int $adminRole, array $before, array $after, string $field = 'roles'): void
+    {
+        if (in_array($adminRole, $before, true) && ! in_array($adminRole, $after, true)) {
+            $this->ensureAdminRemains($adminRole, $user, $field);
+        }
+        if ($before === $after) {
+            return;
+        }
+
+        DB::table('role_user')->where('user_id', $user->id)->whereNotIn('role_id', $after)->delete();
+        $added = array_diff($after, $before);
+        if ($added !== []) {
+            DB::table('role_user')->insert(array_map(fn (int $role): array => ['role_id' => $role, 'user_id' => $user->id], $added));
+        }
     }
 
     public function ensureAdminRemains(int $roleId, User $user, string $field): void

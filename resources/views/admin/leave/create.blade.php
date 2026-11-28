@@ -18,7 +18,7 @@
             <div class="workforce-grid">
                 <x-workforce.select label="Tipo" name="request_type_id" :options="collect($types)->pluck('name', 'id')" :selected="old('request_type_id')" placeholder="Seleccionar" required />
                 <x-workforce.select label="Motivo" name="reason_id" :options="[]" placeholder="Seleccionar" required />
-                <x-workforce.select label="Autorizador de Talento Humano" name="approver_user_id" :options="$approvers->pluck('name', 'id')" :selected="old('approver_user_id')" placeholder="Seleccionar" required />
+                <x-workforce.input label="Autorizador" name="approver_name" :value="$approverName" disabled />
                 <x-workforce.input label="Fecha inicial" name="start_date" type="date" :value="old('start_date', $today)" required />
                 <x-workforce.input label="Fecha final" name="end_date" type="date" :value="old('end_date', $today)" required />
                 <x-workforce.input label="Hora inicial" name="start_time" type="time" :value="old('start_time')" />
@@ -37,7 +37,7 @@
             @foreach (old('half_days', []) as $day)
                 <input type="hidden" name="half_days[]" value="{{ $day }}" data-initial-half-day>
             @endforeach
-            <div><x-filament::button type="submit" id="leave-submit" disabled>Registrar solicitud</x-filament::button></div>
+            <div><x-filament::button type="submit" id="leave-submit" disabled>Registrar y aprobar</x-filament::button></div>
         </form>
     </x-filament::section>
     <script>

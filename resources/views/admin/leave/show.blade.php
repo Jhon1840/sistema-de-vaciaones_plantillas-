@@ -4,6 +4,12 @@
         @if ($request['state'] === 'approved' && $request['type_code'] === 'vacation')
             <x-workforce.vacation-slip-button :request-id="$request['id']">Imprimir boleta</x-workforce.vacation-slip-button>
         @endif
+        @if ($canCancel)
+            <form method="post" action="{{ route('admin.leave.cancel', $request['id']) }}" onsubmit="return confirm('¿Cancelar esta solicitud?')">
+                @csrf
+                <x-filament::button type="submit" color="danger">Cancelar solicitud</x-filament::button>
+            </form>
+        @endif
         <x-filament::button tag="a" color="gray" :href="route('admin.leave.index')">Volver a solicitudes</x-filament::button>
     </x-slot>
     <x-filament::section heading="Detalle de la solicitud">

@@ -122,13 +122,27 @@ html.fi.dark {
 .workforce-leave-state .fi-badge { inline-size: max-content; }
 .workforce-attendance-summary { min-inline-size: 0; }
 
-.workforce-attendance-guide {
-    padding: .65rem .85rem;
-    border-inline-start: 3px solid light-dark(var(--latco-steel), var(--latco-yellow));
-    border-radius: .375rem;
-    background: light-dark(var(--gray-100), var(--gray-800));
-    font-size: .875rem;
+.workforce-advance-options { display: flex; flex-wrap: wrap; gap: .5rem; }
+.workforce-advance-options label {
+    display: inline-flex;
+    align-items: center;
+    gap: .5rem;
+    min-block-size: 2.5rem;
+    padding-inline: .75rem;
+    border: 1px solid light-dark(var(--gray-300), var(--gray-600));
+    border-radius: .5rem;
+    cursor: pointer;
 }
+.workforce-advance-options label:has(input:checked) {
+    border-color: light-dark(var(--latco-steel), var(--latco-yellow));
+    background: light-dark(var(--gray-100), var(--gray-800));
+}
+.workforce-advance-options label:has(input:focus-visible) {
+    outline: 2px solid light-dark(var(--latco-steel), var(--latco-yellow));
+    outline-offset: 2px;
+}
+.workforce-advance-options label:has(input:disabled) { cursor: default; opacity: .6; }
+.workforce-advance-options input { appearance: auto; accent-color: light-dark(var(--latco-steel), var(--latco-yellow)); }
 
 .workforce-attendance-code {
     display: inline-block;
@@ -213,6 +227,11 @@ html.fi.dark {
         color-mix(in srgb, var(--latco-yellow) 42%, #fff),
         color-mix(in srgb, var(--latco-yellow) 15%, var(--latco-night))
     );
+}
+
+.workforce-calendar-event-holiday {
+    border-inline-start-color: light-dark(#b91c1c, #fca5a5);
+    background: light-dark(#fef2f2, #3b2232);
 }
 
 .workforce-calendar-event strong { font-weight: 700; }

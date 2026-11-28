@@ -60,7 +60,7 @@ class ProfileController extends Controller
                 throw ValidationException::withMessages(['password' => 'No se puede eliminar una cuenta con historial de auditoría.']);
             }
             Auth::logout();
-            $user->delete();
+            $user->forceDelete();
         });
 
         $request->session()->invalidate();

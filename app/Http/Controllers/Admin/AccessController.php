@@ -13,24 +13,18 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 final class AccessController extends Controller
 {
     public function index(): View
     {
         $grants = DB::table('role_permissions')->orderBy('permission')->get()->groupBy('role_id');
-        $memberships = DB::table('role_user')->orderBy('role_id')->get()->groupBy('user_id');
         $roles = DB::table('roles')->orderBy('name')->get()->map(
             fn ($role) => [...(array) $role, 'permissions' => $grants->get($role->id, collect())->pluck('permission')],
         );
-        $users = DB::table('users')->orderBy('name')->orderBy('id')
-            ->paginate(25, ['id', 'name', 'email', 'active', 'email_verified_at'])
-            ->through(fn ($user) => [...(array) $user, 'roles' => $memberships->get($user->id, collect())->pluck('role_id')]);
 
         return view('admin.access', [
             'roles' => $roles,
-            'users' => $users,
             'permissions' => array_diff_key(AdminAccess::LABELS, ['access.manage' => true]),
         ]);
     }
@@ -80,16 +74,10 @@ final class AccessController extends Controller
                 $request->mergeIfMissing(['roles' => []]);
             }
             $data = $request->validate(['roles' => ['present', 'array'], 'roles.*' => ['integer', 'distinct', Rule::exists('roles', 'id')]]);
-            $before = DB::table('role_user')->where('user_id', $user->id)->orderBy('role_id')->pluck('role_id')->map(fn ($id) => (int) $id)->all();
+            $before = $access->roleIds($user);
             $after = array_map('intval', $data['roles']);
             sort($after, SORT_NUMERIC);
-            if (in_array($admin, $before, true) && ! in_array($admin, $after, true) && ! $access->hasOtherEligibleAdmin($admin, $user->id)) {
-                throw ValidationException::withMessages(['roles' => 'Debe quedar al menos un administrador activo y verificado.']);
-            }
-            DB::table('role_user')->where('user_id', $user->id)->delete();
-            foreach ($after as $role) {
-                DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $user->id]);
-            }
+            $access->syncRoles($user, $admin, $before, $after);
             $audit->record($request->user()->id, 'user_access', $user->id, 'roles_changed', ['roles' => $before], ['roles' => $after]);
         });
 

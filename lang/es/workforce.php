@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'leave_states' => ['requested' => 'Pendiente', 'approved' => 'Aprobada', 'denied' => 'Denegada'],
+    'leave_states' => ['requested' => 'Pendiente', 'approved' => 'Aprobada', 'denied' => 'Denegada', 'cancelled' => 'Cancelada'],
     'portions' => ['full' => 'Día completo', 'half' => 'Medio día', 'excluded' => 'Excluido'],
     'payroll' => ['open' => 'Abierto', 'closed' => 'Cerrado', 'imported' => 'Importada', 'draft' => 'Borrador', 'approved' => 'Aprobada', 'paid' => 'Pagada'],
     'auth_status' => ['verification-link-sent' => 'Se envió un nuevo enlace de verificación.'],

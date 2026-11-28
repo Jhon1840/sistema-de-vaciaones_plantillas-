@@ -147,8 +147,8 @@
     <table class="signatures">
         <tr>
             <td><div class="signature-line"></div>SOLICITANTE<p>{{ $record->employee_name }}</p></td>
-            <td><div class="signature-line"></div>AUTORIZADO POR<p>{{ $record->approver_name ?? '—' }}</p></td>
-            <td><div class="signature-line"></div>RECURSOS HUMANOS</td>
+            <td><div class="signature-line"></div>AUTORIZADO POR</td>
+            <td><div class="signature-line"></div>TALENTO HUMANO</td>
         </tr>
     </table>
 </body>

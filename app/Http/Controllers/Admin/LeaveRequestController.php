@@ -9,6 +9,7 @@ use App\Services\LeaveCalendar;
 use App\Services\OperatingCompany;
 use App\Services\VacationSlip;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -32,7 +33,7 @@ final class LeaveRequestController extends Controller
         $company = $this->company->id();
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:100'], 'branch' => ['nullable', 'integer'],
-            'type' => ['nullable', 'integer'], 'state' => ['nullable', Rule::in(['requested', 'approved', 'denied'])],
+            'type' => ['nullable', 'integer'], 'state' => ['nullable', Rule::in(['requested', 'approved', 'denied', 'cancelled'])],
         ]);
         $query = $this->requests($company)->leftJoin('leave_reasons as reason', 'reason.id', '=', 'r.reason_id');
         foreach (['branch' => 'r.branch_id', 'type' => 'r.request_type_id', 'state' => 'r.state'] as $filter => $column) {
@@ -52,21 +53,24 @@ final class LeaveRequestController extends Controller
             ])->withQueryString(),
             'branches' => DB::table('branches')->where('company_id', $company)->orderBy('name')->get(['id', 'name']),
             'types' => $this->types($company), 'filters' => $filters,
-            'canCreate' => $request->user()->can('leave.create'),
+            'canCreate' => $request->user()->can('leave.create') && $this->isTalentHuman($request->user()->id),
         ]);
     }
 
-    public function create(): View
+    public function create(Request $request): View
     {
+        abort_unless($this->isTalentHuman($request->user()->id), 403);
+
         return view('admin.leave.create', [
             'types' => $this->types($this->company->id()),
-            'approvers' => $this->approvers()->orderBy('u.name')->get(['u.id', 'u.name']),
+            'approverName' => $request->user()->name,
             'today' => now(self::ZONE)->toDateString(),
         ]);
     }
 
     public function employees(Request $request): JsonResponse
     {
+        abort_unless($this->isTalentHuman($request->user()->id), 403);
         $input = $request->validate(['q' => ['nullable', 'string', 'max:100']]);
         $query = $this->employeeQuery($this->company->id());
         if (isset($input['q'])) {
@@ -82,6 +86,7 @@ final class LeaveRequestController extends Controller
 
     public function preview(Request $request): JsonResponse
     {
+        abort_unless($this->isTalentHuman($request->user()->id), 403);
         $input = $request->validate($this->rangeRules());
         $company = $this->company->id();
         $employee = $this->employee($company, (int) $input['employee_id']);
@@ -91,9 +96,11 @@ final class LeaveRequestController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
+        $actor = $request->user()->id;
+        abort_unless($this->isTalentHuman($actor), 403);
         $input = $request->validate([...$this->rangeRules(),
             'request_type_id' => ['required', 'integer', 'min:1'], 'reason_id' => ['required', 'integer', 'min:1'],
-            'approver_user_id' => ['required', 'integer', 'min:1'],
+            'approver_user_id' => ['prohibited'],
             'start_time' => ['nullable', 'required_with:end_time', 'date_format:H:i'],
             'end_time' => ['nullable', 'required_with:start_time', 'date_format:H:i'],
             'applicant_comment' => ['nullable', 'string', 'max:2000'],
@@ -103,36 +110,40 @@ final class LeaveRequestController extends Controller
             throw ValidationException::withMessages(['end_time' => 'La hora final debe ser posterior a la hora inicial.']);
         }
         $company = $this->company->id();
-        $id = DB::transaction(function () use ($input, $company, $request): int {
+        $id = DB::transaction(function () use ($input, $company, $actor): int {
             $employee = $this->employee($company, (int) $input['employee_id']);
-            $type = DB::table('leave_request_types')->where('company_id', $company)->find($input['request_type_id']);
+            $employeeId = $employee->id;
+            $type = DB::table('leave_request_types')->where('company_id', $company)->where('id', $input['request_type_id'])->first();
             if (! $type || ! DB::table('leave_reasons')->where('request_type_id', $type->id)->where('id', $input['reason_id'])->where('active', true)->exists()) {
                 throw ValidationException::withMessages(['reason_id' => 'Seleccione un subtipo válido para esta solicitud.']);
             }
-            if (! $this->approvers()->where('u.id', $input['approver_user_id'])->exists()) {
-                throw ValidationException::withMessages(['approver_user_id' => 'Seleccione un autorizador activo de Talento Humano.']);
-            }
             $summary = $this->summary($company, $employee, $input);
+            if ($type->code === 'vacation') {
+                $this->lockVacationBalance($employeeId);
+            }
             $now = now(self::ZONE);
             $id = DB::table('leave_requests')->insertGetId([
-                'request_no' => 'SOL-'.Str::ulid(), 'submitted_by_user_id' => $request->user()->id,
+                'request_no' => 'SOL-'.Str::ulid(), 'submitted_by_user_id' => $actor,
                 'submitted_at' => $now->toDateTimeString(), 'created_at' => $now->toDateTimeString(), 'updated_at' => $now->toDateTimeString(),
-                'employee_id' => $employee->id, 'employee_name' => $employee->name, 'position_name' => $employee->position,
+                'employee_id' => $employeeId, 'employee_name' => $employee->name, 'position_name' => $employee->position,
                 'area_name' => $employee->area, 'branch_id' => $employee->branch_id, 'branch_name' => $employee->branch,
-                'request_type_id' => $type->id, 'reason_id' => $input['reason_id'], 'approver_user_id' => $input['approver_user_id'],
+                'request_type_id' => $type->id, 'reason_id' => $input['reason_id'], 'approver_user_id' => $actor,
                 'start_date' => $input['start_date'], 'end_date' => $input['end_date'], 'start_time' => $input['start_time'] ?? null, 'end_time' => $input['end_time'] ?? null,
-                'applicant_comment' => $input['applicant_comment'] ?? null, 'state' => 'requested',
+                'applicant_comment' => $input['applicant_comment'] ?? null, 'state' => 'approved', 'decided_at' => $now->toDateTimeString(),
                 'requested_days' => $summary['total'], 'calendar_summary' => json_encode($summary, JSON_THROW_ON_ERROR),
             ]);
             DB::table('leave_request_days')->insert(array_map(fn (array $day) => [
                 'request_id' => $id, 'work_date' => $day['date'], 'portion' => $day['portion'], 'charge_days' => $day['charge'],
             ], array_values(array_filter($summary['days'], fn (array $day) => $day['portion'] !== 'excluded'))));
-            $this->audit->record($request->user()->id, 'leave_request', $id, 'submitted', null, ['state' => 'requested']);
+            if ($type->code === 'vacation') {
+                $this->chargeVacation($id, $employeeId, $summary['total'], $actor, $now);
+            }
+            $this->audit->record($actor, 'leave_request', $id, 'submitted', null, ['state' => 'approved', 'approver_user_id' => $actor]);
 
             return (int) $id;
         });
 
-        return to_route('admin.leave.show', $id)->with('success', 'Solicitud registrada.');
+        return to_route('admin.leave.show', $id)->with('success', 'Solicitud registrada y aprobada.');
     }
 
     public function show(Request $request, int $id): View
@@ -146,15 +157,16 @@ final class LeaveRequestController extends Controller
                 'r.start_time', 'r.end_time', 'r.applicant_comment', 'r.approver_comment', 'r.calendar_summary',
                 't.name as type_name', 't.code as type_code', 'reason.name as reason_name', 'approver.name as approver_name',
             ]);
-        abort_unless($record, 404);
+        abort_unless($record !== null, 404);
         $summary = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR);
-        $allowed = $record->state === 'requested' && $this->canDecide($request, $record);
+        $allowed = $this->canDecide($request, $record);
         unset($record->calendar_summary, $record->approver_user_id);
 
         return view('admin.leave.show', [
-            'request' => [...(array) $record, 'approver_comment' => $record->state === 'approved' ? $record->approver_comment : null,
+            'request' => [...(array) $record,
                 'days' => $summary['days'], 'missing_years' => $summary['missing_years']],
-            'canDecide' => $allowed,
+            'canDecide' => $record->state === 'requested' && $allowed,
+            'canCancel' => $record->state === 'approved' && $allowed,
         ]);
     }
 
@@ -162,12 +174,11 @@ final class LeaveRequestController extends Controller
     {
         $record = $this->requests($this->company->id())
             ->join('companies as company', 'company.id', '=', 'e.company_id')
-            ->leftJoin('users as approver', 'approver.id', '=', 'r.approver_user_id')
             ->where('r.id', $id)->where('r.state', 'approved')->where('t.code', 'vacation')
             ->first([
                 'r.id', 'r.request_no', 'r.employee_id', 'r.employee_name', 'r.position_name', 'r.area_name', 'r.branch_name',
                 'r.submitted_at', 'r.decided_at', 'r.start_date', 'r.end_date', 'r.requested_days', 'r.applicant_comment',
-                'e.employee_code', 'e.hire_date', 'e.seniority_date', 'approver.name as approver_name',
+                'e.employee_code', 'e.hire_date', 'e.seniority_date',
                 'company.code as company_code', 'company.legal_name as company_name',
             ]);
         abort_if($record === null, 404);
@@ -189,20 +200,15 @@ final class LeaveRequestController extends Controller
         DB::transaction(function () use ($request, $id, $input, $company): void {
             $record = $this->requests($company)->where('r.id', $id)->lock('for update of r')
                 ->first(['r.*', 't.code as type_code']);
-            abort_unless($record, 404);
+            abort_unless($record !== null, 404);
             abort_unless($this->canDecide($request, $record), 403);
             if ($record->state !== 'requested') {
                 throw ValidationException::withMessages(['state' => 'Esta solicitud ya fue resuelta.']);
             }
             $now = now(self::ZONE);
             if ($input['state'] === 'approved' && $record->type_code === 'vacation') {
-                $employee = DB::table('employees')->where('id', $record->employee_id)->where('company_id', $company)->lockForUpdate()->first(['id']);
-                abort_unless($employee, 404);
-                DB::table('vacation_ledger')->insert([
-                    'employee_id' => $record->employee_id, 'request_id' => $id, 'entry_date' => $now->toDateString(), 'recorded_at' => now('UTC'),
-                    'entry_type' => 'leave_approved', 'delta_days' => '-'.$record->requested_days, 'source_key' => 'leave-approval:'.$id,
-                    'actor_user_id' => $request->user()->id,
-                ]);
+                $this->lockVacationBalance($record->employee_id);
+                $this->chargeVacation($id, $record->employee_id, $record->requested_days, $request->user()->id, $now);
             }
             DB::table('leave_requests')->where('id', $id)->update([
                 'state' => $input['state'], 'approver_comment' => $input['approver_comment'] ?? null,
@@ -214,11 +220,64 @@ final class LeaveRequestController extends Controller
         return to_route('admin.leave.show', $id)->with('success', 'Solicitud resuelta.');
     }
 
+    public function cancel(Request $request, int $id): RedirectResponse
+    {
+        $company = $this->company->id();
+        DB::transaction(function () use ($request, $id, $company): void {
+            $record = $this->requests($company)->where('r.id', $id)->lock('for update of r')->first(['r.*', 't.code as type_code']);
+            abort_unless($record !== null, 404);
+            abort_unless($this->canDecide($request, $record), 403);
+            if ($record->state !== 'approved') {
+                throw ValidationException::withMessages(['state' => 'Solo se pueden cancelar solicitudes aprobadas.']);
+            }
+
+            $actor = $request->user()->id;
+            $now = now(self::ZONE);
+            if ($record->type_code === 'vacation') {
+                $this->lockVacationBalance($record->employee_id);
+                $charges = DB::table('vacation_ledger as charge')->where('charge.employee_id', $record->employee_id)
+                    ->where('charge.request_id', $id)->where('charge.entry_type', 'leave_approved')->where('charge.delta_days', '<', 0)
+                    ->whereNotExists(fn (Builder $query) => $query->from('vacation_ledger as reversal')
+                        ->whereColumn('reversal.reversed_entry_id', 'charge.id'))
+                    ->get(['charge.id', 'charge.delta_days', 'charge.grant_id', 'charge.request_day_id']);
+                foreach ($charges as $charge) {
+                    DB::table('vacation_ledger')->insert([
+                        'employee_id' => $record->employee_id, 'request_id' => $id, 'entry_date' => $now->toDateString(),
+                        'recorded_at' => now('UTC'), 'entry_type' => 'leave_cancelled', 'delta_days' => ltrim($charge->delta_days, '-'),
+                        'grant_id' => $charge->grant_id, 'request_day_id' => $charge->request_day_id,
+                        'reversed_entry_id' => $charge->id, 'source_key' => 'leave-cancellation:'.$charge->id, 'actor_user_id' => $actor,
+                    ]);
+                }
+            }
+
+            DB::table('leave_requests')->where('id', $id)->update([
+                'state' => 'cancelled', 'updated_at' => $now->toDateTimeString(),
+            ]);
+            $this->audit->record($actor, 'leave_request', $id, 'cancelled', ['state' => 'approved'], ['state' => 'cancelled']);
+        });
+
+        return to_route('admin.leave.show', $id)->with('success', 'Solicitud cancelada.');
+    }
+
+    private function lockVacationBalance(int $employee): void
+    {
+        abort_unless(DB::table('employees')->where('id', $employee)->lockForUpdate()->first(['id']) !== null, 404);
+    }
+
+    private function chargeVacation(int $id, int $employee, string $days, int $actor, DateTimeInterface $now): void
+    {
+        DB::table('vacation_ledger')->insert([
+            'employee_id' => $employee, 'request_id' => $id, 'entry_date' => $now->format('Y-m-d'), 'recorded_at' => now('UTC'),
+            'entry_type' => 'leave_approved', 'delta_days' => '-'.$days, 'source_key' => 'leave-approval:'.$id,
+            'actor_user_id' => $actor,
+        ]);
+    }
+
     private function canDecide(Request $request, object $record): bool
     {
         return $request->user()->id === (int) $record->approver_user_id
             && $request->user()->can('leave.decide')
-            && $this->approvers()->where('u.id', $request->user()->id)->exists();
+            && $this->isTalentHuman($request->user()->id);
     }
 
     private function requests(int $company): Builder
@@ -228,11 +287,11 @@ final class LeaveRequestController extends Controller
             ->where('t.company_id', $company)->whereNotNull('r.calendar_summary');
     }
 
-    private function approvers(): Builder
+    private function isTalentHuman(int $user): bool
     {
         return DB::table('users as u')->join('role_user as ru', 'ru.user_id', '=', 'u.id')
             ->join('roles as role', 'role.id', '=', 'ru.role_id')->where('role.key', AdminAccess::TALENT_HUMAN)
-            ->where('u.active', true)->whereNotNull('u.email_verified_at');
+            ->where('u.id', $user)->where('u.active', true)->whereNotNull('u.email_verified_at')->exists();
     }
 
     private function types(int $company): array

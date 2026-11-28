@@ -7,6 +7,7 @@ use App\Http\Controllers\Admin\EmployeeImportController;
 use App\Http\Controllers\Admin\LeaveCalendarController;
 use App\Http\Controllers\Admin\LeaveRequestController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
+use App\Http\Controllers\Admin\UserAccountController;
 use App\Http\Controllers\Admin\VacationHistoryController;
 use App\Http\Middleware\EnsureActiveUser;
 use Illuminate\Support\Facades\Route;
@@ -34,6 +35,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::get('leave/{id}', [LeaveRequestController::class, 'show'])->whereNumber('id')->can('leave.view')->name('leave.show');
     Route::get('leave/{id}/vacation-slip', [LeaveRequestController::class, 'vacationSlip'])->whereNumber('id')->can('leave.view')->name('leave.vacation-slip');
     Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
+    Route::post('leave/{id}/cancel', [LeaveRequestController::class, 'cancel'])->whereNumber('id')->can('leave.decide')->name('leave.cancel');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
     Route::get('payroll/month/{month}', [MonthlyPayrollController::class, 'month'])
@@ -48,6 +50,12 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
         Route::get('employees/import/template', [EmployeeImportController::class, 'template'])->name('employees.import.template');
     });
     Route::middleware('can:access.manage')->group(function () {
+        Route::get('accounts', [UserAccountController::class, 'index'])->name('accounts.index');
+        Route::get('accounts/create', [UserAccountController::class, 'form'])->name('accounts.create');
+        Route::post('accounts', [UserAccountController::class, 'save'])->name('accounts.store');
+        Route::get('accounts/{account}/edit', [UserAccountController::class, 'form'])->whereNumber('account')->name('accounts.edit');
+        Route::put('accounts/{account}', [UserAccountController::class, 'save'])->whereNumber('account')->name('accounts.update');
+        Route::delete('accounts/{account}', [UserAccountController::class, 'destroy'])->whereNumber('account')->name('accounts.destroy');
         Route::get('access', [AccessController::class, 'index'])->name('access.index');
         Route::post('access/roles', [AccessController::class, 'save'])->name('access.roles.store');
         Route::put('access/roles/{role}', [AccessController::class, 'save'])->whereNumber('role')->name('access.roles.update');

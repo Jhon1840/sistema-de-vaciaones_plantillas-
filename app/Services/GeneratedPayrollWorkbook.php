@@ -14,7 +14,7 @@ use Throwable;
 
 final class GeneratedPayrollWorkbook
 {
-    public const ADVANCE_OPTIONS = ['QUINCENAL' => 'Quinceno', 'NA' => 'NA'];
+    public const ADVANCE_OPTIONS = ['NA' => 'NA', 'QUINCENAL' => 'Quincena'];
 
     public const COLUMNS = [
         'number' => 'Nº', 'code' => 'CODIGO DE EMPLEADO', 'advance_flag' => 'ANTICIPO', 'branch' => 'SUCURSAL',
@@ -34,6 +34,15 @@ final class GeneratedPayrollWorkbook
         'production_bonus', 'other_bonuses', 'sunday_days', 'sunday_pay', 'gross', 'afp', 'rc_iva', 'other',
         'advance', 'deductions', 'net',
     ];
+
+    public static function advanceOption(?string $value): ?string
+    {
+        return match (mb_strtoupper(trim($value ?? ''))) {
+            'QUINCENAL', 'QUINCENO', 'QUINCENA' => 'QUINCENAL',
+            'NA' => 'NA',
+            default => null,
+        };
+    }
 
     public static function cellInputType(string $field): string
     {

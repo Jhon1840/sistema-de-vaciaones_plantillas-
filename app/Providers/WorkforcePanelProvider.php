@@ -64,6 +64,7 @@ final class WorkforcePanelProvider extends PanelProvider
                 $this->link('Licencias', 'admin.leave.index', 'leave.view', Heroicon::OutlinedCalendarDays, 'admin.leave.*', 30),
                 $this->link('Asistencia', 'admin.attendance.index', 'attendance.view', Heroicon::OutlinedClock, 'admin.attendance.*', 35),
                 $this->link('Planillas', 'admin.payroll.index', 'payroll.view', Heroicon::OutlinedDocumentText, 'admin.payroll.*', 40),
+                $this->link('Cuentas', 'admin.accounts.index', 'access.manage', Heroicon::OutlinedUserGroup, 'admin.accounts.*', 45),
                 $this->link('Accesos', 'admin.access.index', 'access.manage', Heroicon::OutlinedShieldCheck, 'admin.access.*', 50),
                 NavigationItem::make('Mi cuenta')->icon(Heroicon::OutlinedUserCircle)->sort(60)
                     ->url(fn (): string => route('profile.edit'))

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Services\AdminAudit;
 use App\Services\EmployeeDirectory;
+use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use Illuminate\Contracts\View\View;
@@ -108,6 +109,7 @@ final class EmployeeController extends Controller
 
         return view('admin.employee-form', [
             'employee' => $snapshot === null ? null : [...$this->visible($snapshot, $viewSensitive), 'id' => $employee],
+            'advanceOptions' => GeneratedPayrollWorkbook::ADVANCE_OPTIONS,
             'openingAdvanceFlag' => $viewSensitive && $employee !== null && ($snapshot['advance_flag'] ?? null) === null ? $payroll->openingAdvanceFlag($companyId, $employee) : null,
             'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
             'positions' => DB::table('positions')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
@@ -142,7 +144,7 @@ final class EmployeeController extends Controller
                 'email' => ['nullable', 'string', 'max:255'],
                 'address' => ['nullable', 'string', 'max:255'],
                 'reported_salary' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
-                'advance_flag' => ['nullable', 'string', 'max:40'],
+                'advance_flag' => ['required', 'string', Rule::in(array_keys(GeneratedPayrollWorkbook::ADVANCE_OPTIONS))],
                 'default_advance' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
             ];
             foreach ($sensitive as $field => $fieldRules) {

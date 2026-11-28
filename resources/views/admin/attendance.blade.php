@@ -3,7 +3,6 @@
         <x-filament::section heading="Importar marcaciones">
             <form method="post" action="{{ route('admin.attendance.store') }}" enctype="multipart/form-data" class="workforce-stack">
                 @csrf
-                <p class="workforce-attendance-guide"><strong>Vinculación por código.</strong> La columna <code>ID_codEMP</code> debe coincidir con el código de la ficha del empleado. El CI del Excel se ignora.</p>
                 <div class="workforce-grid">
                     <x-workforce.input label="Mes de las marcaciones" name="period" type="month" :value="old('period', $period)" required />
                     <x-workforce.input label="Fecha de corte (opcional)" name="through" type="date" :value="old('through')" />

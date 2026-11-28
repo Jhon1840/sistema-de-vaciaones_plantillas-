@@ -66,7 +66,7 @@ final class VacationSlip
         }
 
         $totals = $ledger->selectRaw(
-            "coalesce(sum(delta_days), 0) as balance, coalesce(-sum(delta_days) filter (where entry_type = 'leave_approved'), 0) as used"
+            "coalesce(sum(delta_days), 0) as balance, coalesce(-sum(delta_days) filter (where entry_type in ('leave_approved', 'leave_cancelled')), 0) as used"
         )->first();
         $balance = (float) $totals->balance;
         $used = (float) $totals->used;

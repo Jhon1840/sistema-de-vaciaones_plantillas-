@@ -31,9 +31,32 @@
                 <fieldset class="workforce-grid">
                     <legend>Datos sensibles</legend>
                     @foreach (['identity_document' => 'C.I.', 'identity_complement' => 'Complemento', 'phone' => 'Teléfono', 'email' => 'Correo', 'address' => 'Dirección', 'reported_salary' => 'Salario reportado', 'advance_flag' => 'Tipo de anticipo', 'default_advance' => 'Importe habitual del anticipo'] as $field => $label)
-                        @if (!$editing || array_key_exists($field, $employee))
-                            <x-workforce.input :label="$label" :name="$field" :value="old($field, $employee[$field] ?? '')"
-                                :placeholder="$field === 'advance_flag' && $openingAdvanceFlag !== null ? $openingAdvanceFlag . ' (carga inicial)' : null" />
+                        @php
+                            $visible = !$editing || array_key_exists($field, $employee);
+                        @endphp
+                        @if ($field === 'advance_flag')
+                            @php
+                                $selectedAdvance = old($field, \App\Services\GeneratedPayrollWorkbook::advanceOption(
+                                    $employee[$field] ?? $openingAdvanceFlag,
+                                ));
+                            @endphp
+                            <fieldset class="workforce-field">
+                                <legend>{{ $label }}</legend>
+                                <div class="workforce-advance-options">
+                                    @foreach ($advanceOptions as $value => $caption)
+                                        <label>
+                                            <input type="radio" name="{{ $field }}" value="{{ $value }}"
+                                                @checked($selectedAdvance === $value) @disabled(!$visible) data-sensitive-field data-field="{{ $field }}">
+                                            {{ $caption }}
+                                        </label>
+                                    @endforeach
+                                </div>
+                                @unless ($visible)
+                                    <label><input type="checkbox" data-enable-sensitive> Cambiar este campo</label>
+                                @endunless
+                            </fieldset>
+                        @elseif ($visible)
+                            <x-workforce.input :label="$label" :name="$field" :value="old($field, $employee[$field] ?? '')" />
                         @else
                             <label class="workforce-field">
                                 <span>{{ $label }}</span>
@@ -57,10 +80,12 @@
     <script>
         for (const checkbox of document.querySelectorAll('[data-enable-sensitive]')) {
             checkbox.addEventListener('change', () => {
-                const input = checkbox.closest('label').querySelector('[data-sensitive-field]');
-                input.disabled = !checkbox.checked;
-                input.name = checkbox.checked ? input.dataset.field : '';
-                if (checkbox.checked) input.focus();
+                const inputs = checkbox.closest('.workforce-field').querySelectorAll('[data-sensitive-field]');
+                for (const input of inputs) {
+                    input.disabled = !checkbox.checked;
+                    input.name = checkbox.checked ? input.dataset.field : '';
+                }
+                if (checkbox.checked) inputs[0]?.focus();
             });
         }
     </script>

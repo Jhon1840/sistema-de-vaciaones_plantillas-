@@ -202,11 +202,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 $row = $this->row($arguments);
                 $field = $this->cellField($arguments);
                 if ($field === 'advance_flag') {
-                    return ['value' => match (mb_strtoupper(trim($row['cells'][$field] ?? ''))) {
-                        'QUINCENAL', 'QUINCENO' => 'QUINCENAL',
-                        'NA' => 'NA',
-                        default => null,
-                    }];
+                    return ['value' => GeneratedPayrollWorkbook::advanceOption($row['cells'][$field] ?? null)];
                 }
 
                 return ['value' => $row['inputs'][$field] ?? null];

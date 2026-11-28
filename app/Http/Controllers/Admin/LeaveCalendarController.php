@@ -80,14 +80,36 @@ final class LeaveCalendarController extends Controller
             $days[] = $day;
         }
 
+        $branches = DB::table('branches')->where('company_id', $companyId)->orderBy('name')->pluck('name', 'id');
+        $branch = $filters['branch'] ?? null;
+        $holidayRows = DB::table('non_working_days')->where('company_id', $companyId)
+            ->whereBetween('calendar_date', [$first->toDateString(), $last->toDateString()])
+            ->when($branch !== null, fn ($query) => $query->where(fn ($scope) => $scope
+                ->whereNull('branch_id')->orWhere('branch_id', $branch)))
+            ->orderBy('calendar_date')->orderBy('label')->get(['calendar_date', 'label', 'branch_id']);
+
+        $holidays = [];
+        foreach ($holidayRows->groupBy(['calendar_date', 'label']) as $date => $labels) {
+            foreach ($labels as $label => $rows) {
+                $holidayBranches = $branches->only($rows->pluck('branch_id')->filter()->all());
+                $holidays[$date][] = [
+                    'label' => $label,
+                    'branches' => $branch === null && ! $rows->containsStrict('branch_id', null) && $holidayBranches->count() < $branches->count()
+                        ? $holidayBranches->implode(', ')
+                        : null,
+                ];
+            }
+        }
+
         return view('admin.leave.calendar', [
             'month' => $month,
             'today' => $today,
             'weeks' => array_chunk($days, 7),
             'events' => $events,
+            'holidays' => $holidays,
             'filters' => $filters,
             'areas' => $areas,
-            'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->pluck('name', 'id'),
+            'branches' => $branches,
             'types' => ['all' => 'Todos los tipos'] + $types->pluck('name', 'id')->all(),
             'reasons' => $reasons,
         ]);

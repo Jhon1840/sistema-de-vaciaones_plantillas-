@@ -1,4 +1,7 @@
 <x-workforce.page title="Administración de accesos">
+    <x-slot name="actions">
+        <x-filament::button tag="a" color="gray" :href="route('admin.accounts.index')">Cuentas de usuario</x-filament::button>
+    </x-slot>
     <x-filament::section heading="Nuevo rol">
         @include('admin.role-form', ['role' => null])
     </x-filament::section>
@@ -19,33 +22,6 @@
                     @endif
                 </details>
             @endforeach
-        </div>
-    </x-filament::section>
-    <x-filament::section heading="Asignar roles a usuarios">
-        <div class="workforce-stack">
-            @forelse ($users as $user)
-                <details>
-                    <summary>{{ $user['name'] }} · {{ $user['email'] }}</summary>
-                    <form method="post" action="{{ route('admin.access.users.update', $user['id']) }}" class="workforce-stack">
-                        @csrf
-                        @method('PUT')
-                        <input type="hidden" name="roles_present" value="1">
-                        <p>{{ $user['active'] ? 'Activo' : 'Inactivo' }} · {{ $user['email_verified_at'] ? 'Verificado' : 'Pendiente de verificación' }}</p>
-                        <fieldset class="workforce-checks">
-                            <legend>Roles</legend>
-                            @foreach ($roles as $option)
-                                <label><x-filament::input.checkbox name="roles[]" :value="$option['id']" :checked="$user['roles']->contains($option['id'])" /> {{ $option['name'] }}</label>
-                            @endforeach
-                        </fieldset>
-                        <div><x-filament::button type="submit">Actualizar accesos</x-filament::button></div>
-                    </form>
-                </details>
-            @empty
-                <p>No hay usuarios.</p>
-            @endforelse
-            @if ($users->hasPages())
-                <x-workforce.pagination :paginator="$users" />
-            @endif
         </div>
     </x-filament::section>
 </x-workforce.page>

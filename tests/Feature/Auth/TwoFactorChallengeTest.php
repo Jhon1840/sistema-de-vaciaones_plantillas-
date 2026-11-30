@@ -44,4 +44,18 @@ class TwoFactorChallengeTest extends TestCase
             ->assertViewIs('auth.two-factor-challenge')
             ->assertSee('recovery_code');
     }
+
+    public function test_two_factor_login_discards_a_destination_requiring_the_administrator_role(): void
+    {
+        $user = User::factory()->withTwoFactor()->create();
+
+        $this->get(route('admin.access.index'))->assertRedirect(route('login'));
+        $this->post(route('login.store'), ['email' => $user->email, 'password' => 'password'])
+            ->assertRedirect(route('two-factor.login'));
+        $this->assertGuest();
+
+        $this->post(route('two-factor.login'), ['recovery_code' => 'recovery-code-1'])
+            ->assertRedirect(route('dashboard', absolute: false));
+        $this->assertAuthenticatedAs($user);
+    }
 }

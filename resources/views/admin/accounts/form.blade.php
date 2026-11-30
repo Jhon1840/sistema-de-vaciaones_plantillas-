@@ -1,6 +1,6 @@
 <x-workforce.page :title="$account === null ? 'Nueva cuenta' : 'Editar cuenta'">
     <x-filament::section>
-        <form method="post" action="{{ $account === null ? route('admin.accounts.store') : route('admin.accounts.update', $account) }}" class="workforce-stack">
+        <form id="account-form" method="post" action="{{ $account === null ? route('admin.accounts.store') : route('admin.accounts.update', $account) }}" class="workforce-stack">
             @csrf
             @if ($account !== null)
                 @method('PUT')
@@ -10,15 +10,34 @@
                 <x-workforce.input label="Nombre completo" name="name" :value="old('name', $account?->name)" maxlength="150" required />
                 <x-workforce.input label="Usuario (correo electrónico)" name="email" type="email" :value="old('email', $account?->email)"
                     autocomplete="off" maxlength="200" required />
-                <x-workforce.input :label="$account === null ? 'Contraseña' : 'Nueva contraseña (opcional)'" name="password" type="password"
-                    autocomplete="new-password" maxlength="72" :required="$account === null" />
-                <x-workforce.input label="Confirmar contraseña" name="password_confirmation" type="password"
-                    autocomplete="new-password" maxlength="72" :required="$account === null" />
+                <x-workforce.password-input :label="$account === null ? 'Contraseña' : 'Nueva contraseña (opcional)'" name="password"
+                    toggle-label="Mostrar contraseña" :maxlength="$maxPasswordBytes" :required="$account === null" aria-describedby="account-password-rules">
+                    <ul id="account-password-rules" class="workforce-password-rules" role="list" aria-live="polite"
+                        data-min-length="{{ $passwordRules['min'] }}" data-max-bytes="{{ $maxPasswordBytes }}">
+                        @foreach (array_filter([
+                            'minLength' => 'Al menos '.$passwordRules['min'].' caracteres',
+                            'mixedCase' => $passwordRules['mixedCase'] ? 'Una mayúscula y una minúscula' : null,
+                            'letters' => $passwordRules['letters'] && ! $passwordRules['mixedCase'] ? 'Al menos una letra' : null,
+                            'numbers' => $passwordRules['numbers'] ? 'Al menos un número' : null,
+                            'symbols' => $passwordRules['symbols'] ? 'Al menos un símbolo' : null,
+                            'maxBytes' => 'Hasta '.$maxPasswordBytes.' bytes',
+                        ]) as $rule => $description)
+                            <li data-password-rule="{{ $rule }}">
+                                <span data-password-marker aria-hidden="true">○</span>
+                                {{ $description }}
+                                <span class="fi-sr-only" data-password-status></span>
+                            </li>
+                        @endforeach
+                    </ul>
+                </x-workforce.password-input>
+                <x-workforce.password-input label="Confirmar contraseña" name="password_confirmation" toggle-label="Mostrar confirmación de contraseña"
+                    :maxlength="$maxPasswordBytes" :required="$account === null" />
             </div>
 
             @if ($account === null)
                 <x-workforce.select label="Rol" name="roles[]" :options="$roles" :selected="is_numeric(old('roles.0')) ? old('roles.0') : null"
                     placeholder="Seleccionar rol" required />
+                <p class="workforce-muted">El rol determina los módulos que verá esta cuenta al iniciar sesión. Solo el Administrador del sistema puede gestionar cuentas y roles.</p>
             @else
                 <input type="hidden" name="roles_present" value="1">
                 <fieldset class="workforce-checks">
@@ -35,4 +54,5 @@
             </div>
         </form>
     </x-filament::section>
+    <script type="module" src="{{ asset('account-password.js') }}"></script>
 </x-workforce.page>

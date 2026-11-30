@@ -106,6 +106,23 @@ html.fi.dark {
 .workforce-page-heading h1 { font-size: 1.875rem; line-height: 1.2; }
 .workforce-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); }
 .workforce-field { display: grid; align-content: start; gap: .45rem; font-size: .875rem; font-weight: 500; }
+.workforce-password-toggle {
+    display: inline-grid;
+    place-items: center;
+    min-inline-size: 2rem;
+    min-block-size: 2rem;
+    border-radius: .375rem;
+    color: light-dark(var(--gray-600), var(--gray-300));
+    cursor: pointer;
+}
+.workforce-password-toggle:hover { background: light-dark(var(--gray-100), var(--gray-700)); }
+.workforce-password-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.workforce-password-toggle[hidden],
+.workforce-password-toggle[aria-pressed="false"] [data-password-hide],
+.workforce-password-toggle[aria-pressed="true"] [data-password-show] { display: none; }
+.workforce-password-rules { display: grid; gap: .2rem; color: light-dark(var(--gray-600), var(--gray-300)); font-size: .75rem; font-weight: 400; }
+.workforce-password-rules [data-password-marker] { display: inline-block; inline-size: 1em; }
+.workforce-password-rules [data-met="true"] { color: light-dark(#166534, #86efac); }
 .workforce-actions { display: flex; align-items: end; flex-wrap: wrap; gap: .75rem; }
 .workforce-vacation-filters { display: grid; gap: .75rem; }
 .workforce-muted { color: light-dark(var(--gray-600), var(--gray-300)); font-size: .875rem; }
@@ -285,6 +302,30 @@ html.fi.dark {
 .workforce-payroll-toolbar { justify-content: space-between; }
 .workforce-payroll-title h1 { font-size: clamp(1.15rem, 2vw, 1.55rem); font-weight: 800; line-height: 1.25; }
 .workforce-payroll-workspace .workforce-notice { padding: .45rem .65rem; font-size: .875rem; }
+
+.workforce-payroll-pending-notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .5rem 1rem;
+}
+
+.workforce-payroll-pending-modal :is(.fi-modal-window-ctn, .fi-modal-window, .fi-modal-content) {
+    overscroll-behavior: contain;
+}
+
+.workforce-payroll-pending-list > li + li {
+    margin-block-start: .75rem;
+    padding-block-start: .75rem;
+    border-block-start: 1px solid light-dark(var(--gray-200), var(--gray-700));
+}
+
+.workforce-payroll-pending-issues {
+    margin-block-start: .25rem;
+    padding-inline-start: 1.25rem;
+    list-style: disc;
+}
 
 .workforce-payroll-viewport {
     flex: 1 1 0;

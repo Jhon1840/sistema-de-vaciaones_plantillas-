@@ -42,9 +42,17 @@
         @case('open')
             <p class="workforce-muted">En vivo · Cierre disponible hasta el {{ $deadline }}.</p>
             @if ($preview['pending'])
-                <p class="workforce-notice" role="status">
-                    Importes preliminares. Completa los datos pendientes de {{ $preview['pending'] }} {{ $preview['pending'] === 1 ? 'empleado' : 'empleados' }} para habilitar el cierre.
-                </p>
+                <div class="workforce-notice workforce-payroll-pending-notice">
+                    <p role="status">
+                        Importes preliminares. Completa los datos pendientes de {{ $preview['pending'] }} {{ $preview['pending'] === 1 ? 'empleado' : 'empleados' }} para habilitar el cierre.
+                    </p>
+                    @if ($canSeeDetails)
+                        <x-filament::button type="button" size="sm" color="gray" icon="heroicon-o-clipboard-document-list"
+                            aria-haspopup="dialog" x-on:click="$dispatch('open-modal', { id: 'payroll-pending-employees' })">
+                            Ver datos pendientes
+                        </x-filament::button>
+                    @endif
+                </div>
             @endif
             @break
         @case('closed')
@@ -160,5 +168,34 @@
     @elseif ($preview['status'] === 'open' && $preview['rows'] === [])
         <p>El período no tiene empleados para calcular.</p>
     @endif
+    @if ($preview['status'] === 'open' && $canSeeDetails)
+        <x-filament::modal id="payroll-pending-employees" heading="Empleados con datos pendientes"
+            width="lg" class="workforce-payroll-pending-modal" sticky-header sticky-footer>
+            @if ($preview['pending'])
+                <ul class="workforce-payroll-pending-list" role="list">
+                    @foreach ($preview['rows'] as $employee)
+                        @continue($employee['issues'] === [])
+                        <li wire:key="payroll-pending-{{ $month }}-{{ $employee['employee_id'] }}">
+                            <strong>{{ $employee['cells']['name'] }}</strong>
+                            <ul class="workforce-payroll-pending-issues">
+                                @foreach ($employee['issues'] as $issue)
+                                    <li>{{ $issue }}</li>
+                                @endforeach
+                            </ul>
+                        </li>
+                    @endforeach
+                </ul>
+            @else
+                <p role="status">Todos los empleados tienen los datos necesarios para el cierre.</p>
+            @endif
+            <x-slot name="footer">
+                <x-filament::button type="button" color="gray"
+                    x-on:click="$dispatch('close-modal', { id: 'payroll-pending-employees' })">
+                    Cerrar
+                </x-filament::button>
+            </x-slot>
+        </x-filament::modal>
+    @endif
+
     <x-filament-actions::modals />
 </main>

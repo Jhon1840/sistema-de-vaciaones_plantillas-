@@ -37,9 +37,16 @@ class UserAccountTest extends TestCase
         $this->post(route('admin.accounts.store'), $credentials)->assertSessionHasErrors('email');
 
         $this->post(route('logout'));
-        $this->post(route('login.store'), ['email' => $account->email, 'password' => $credentials['password']])->assertRedirect();
+        $this->get(route('admin.accounts.index'))->assertRedirect(route('login'))
+            ->assertSessionHas('url.intended', route('admin.accounts.index'));
+        $this->post(route('login.store'), ['email' => $account->email, 'password' => $credentials['password']])
+            ->assertRedirect(route('dashboard', absolute: false));
         $this->assertAuthenticatedAs($account);
-        $this->get(route('admin.accounts.index'))->assertForbidden();
+        $this->get(route('dashboard'))->assertRedirect('/admin');
+        $this->get('/admin')->assertOk()->assertSee(route('admin.employees.index'))->assertDontSee(route('admin.accounts.index'));
+        $this->get(route('admin.accounts.index'))->assertForbidden()
+            ->assertSee('Administrador del sistema')->assertSee('Volver al inicio');
+        $this->getJson(route('admin.accounts.index'))->assertForbidden()->assertJsonStructure(['message']);
         $this->delete(route('admin.accounts.destroy', $admin))->assertForbidden();
 
         $this->actingAs($admin)->put(route('admin.accounts.update', $account), [
@@ -73,6 +80,23 @@ class UserAccountTest extends TestCase
         $this->assertGuest();
         $this->actingAs($admin)->post(route('admin.accounts.store'), [...$credentials, 'email' => 'editada@example.test'])
             ->assertRedirect(route('admin.accounts.index'));
+    }
+
+    public function test_new_administrator_can_sign_in_from_the_accounts_link(): void
+    {
+        $this->actingAs($this->administrativeUser())->post(route('admin.accounts.store'), [
+            'name' => 'Administradora de prueba',
+            'email' => 'administradora@example.test',
+            'password' => 'personal-test-123',
+            'password_confirmation' => 'personal-test-123',
+            'roles' => [DB::table('roles')->where('key', 'system-admin')->soleValue('id')],
+        ])->assertRedirect(route('admin.accounts.index'));
+
+        $this->post(route('logout'))->assertRedirect();
+        $this->get(route('admin.accounts.index'))->assertRedirect(route('login'));
+        $this->post(route('login.store'), ['email' => 'administradora@example.test', 'password' => 'personal-test-123'])
+            ->assertRedirect(route('admin.accounts.index'));
+        $this->get(route('admin.accounts.index'))->assertOk()->assertSee('administradora@example.test');
     }
 
     public function test_last_eligible_admin_cannot_be_removed_or_lose_their_role(): void

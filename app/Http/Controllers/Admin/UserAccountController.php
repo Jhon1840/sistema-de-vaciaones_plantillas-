@@ -20,6 +20,8 @@ use Illuminate\Validation\Rules\Password;
 
 final class UserAccountController extends Controller
 {
+    private const MAX_PASSWORD_BYTES = 72;
+
     public function index(): View
     {
         $accounts = User::query()->orderBy('name')->orderBy('id')
@@ -37,6 +39,8 @@ final class UserAccountController extends Controller
             'account' => $account,
             'roles' => DB::table('roles')->orderBy('name')->pluck('name', 'id'),
             'assignedRoles' => $account === null ? [] : $access->roleIds($account),
+            'passwordRules' => Password::default()->appliedRules(),
+            'maxPasswordBytes' => self::MAX_PASSWORD_BYTES,
         ]);
     }
 
@@ -63,8 +67,8 @@ final class UserAccountController extends Controller
                     }
                 }],
                 'password' => ['bail', $creating ? 'required' : 'nullable', 'string', 'confirmed', Password::default(), function (string $attribute, string $value, \Closure $fail): void {
-                    if (strlen($value) > 72 || str_contains($value, "\0")) {
-                        $fail('La contraseña admite hasta 72 bytes y debe contener caracteres válidos.');
+                    if (strlen($value) > self::MAX_PASSWORD_BYTES || str_contains($value, "\0")) {
+                        $fail('La contraseña admite hasta '.self::MAX_PASSWORD_BYTES.' bytes y debe contener caracteres válidos.');
                     }
                 }],
                 'roles' => $creating ? ['required', 'array', 'size:1'] : ['present', 'array'],

@@ -1,6 +1,7 @@
 <?php
 
 use App\Services\MonthlyPayrollUpload;
+use App\Services\PayrollCalculation;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -68,7 +69,7 @@ return new class extends Migration
                     $existing = DB::table('monthly_payroll_inputs')->where($key)->value('inputs');
                     $adjustments = json_decode($existing ?? '{}', true, flags: JSON_THROW_ON_ERROR);
                     DB::table('monthly_payroll_inputs')->updateOrInsert($key, [
-                        'inputs' => json_encode($adjustments + $cells, JSON_THROW_ON_ERROR),
+                        'inputs' => json_encode(array_diff_key($adjustments + $cells, array_flip(PayrollCalculation::CALCULATED_TOTALS)), JSON_THROW_ON_ERROR),
                     ]);
                 }
 

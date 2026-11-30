@@ -35,6 +35,11 @@ final class GeneratedPayrollWorkbook
         'advance', 'deductions', 'net',
     ];
 
+    public static function isEditable(string $field): bool
+    {
+        return isset(self::COLUMNS[$field]) && ! in_array($field, PayrollCalculation::CALCULATED_TOTALS, true);
+    }
+
     public static function advanceOption(?string $value): ?string
     {
         return match (mb_strtoupper(trim($value ?? ''))) {
@@ -62,7 +67,7 @@ final class GeneratedPayrollWorkbook
             'worked_days' => ['numeric', 'decimal:0,2', 'between:1,31'],
             'paid_days', 'sunday_days' => ['numeric', 'decimal:0,2', 'between:0,30'],
             'extra_hours' => ['numeric', 'decimal:0,2', 'between:0,744'],
-            'net', 'gross', 'deductions', 'other', 'other_bonuses' => ['numeric', 'decimal:0,2', 'between:-999999999999.99,999999999999.99'],
+            'other', 'other_bonuses' => ['numeric', 'decimal:0,2', 'between:-999999999999.99,999999999999.99'],
             'advance_flag' => ['string', 'in:'.implode(',', array_keys(self::ADVANCE_OPTIONS))],
             'notes' => ['string', 'max:500'],
             default => match (self::cellInputType($field)) {

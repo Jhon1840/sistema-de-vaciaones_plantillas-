@@ -213,6 +213,10 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
 
                 $description = $row['cells']['name'].' · Valor actual '.$current.'.'.$rate;
 
+                if ($field === 'other_bonuses' && ($row['commission_amount'] ?? null) !== null) {
+                    return $description.' Importe del Excel vigente: '.$row['commission_amount'].'. Deja el campo vacío para recuperar ese importe.';
+                }
+
                 return $field === 'advance_flag' ? $description : $description.' Deja el campo vacío para recuperar el valor automático o de la ficha.';
             })
             ->schema(function (array $arguments): array {

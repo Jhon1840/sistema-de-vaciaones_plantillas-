@@ -295,6 +295,24 @@ class MonthlyPayrollCloseTest extends TestCase
         $this->assertSame('3100.01', $rows['009']['gross']);
         $this->assertSame('225.00', $rows['010']['other_bonuses']);
 
+        Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])
+            ->assertSee('Editar OTROS BONOS')
+            ->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'other_bonuses'])
+            ->set('mountedActions.0.data.value', '150.00')
+            ->call('callMountedAction')->assertHasNoErrors();
+        $rows = array_column(array_column($payroll->preview($company, $month)['rows'], 'cells'), null, 'code');
+        $this->assertSame('150.00', $rows['009']['other_bonuses']);
+        $this->assertSame('3150.00', $rows['009']['gross']);
+
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'other_bonuses', null);
+        $rows = array_column(array_column($payroll->preview($company, $month)['rows'], 'cells'), null, 'code');
+        $this->assertSame('100.01', $rows['009']['other_bonuses']);
+
+        $secondEmployee = (int) DB::table('employees')->where('employee_code', '010')->soleValue('id');
+        $payroll->saveCell($company, $month, $secondEmployee, $admin->id, 'other_bonuses', '200.00');
+        $rows = array_column(array_column($payroll->preview($company, $month)['rows'], 'cells'), null, 'code');
+        $this->assertSame('200.00', $rows['010']['other_bonuses']);
+
         $secondAdmin = $this->administrativeUser(['name' => 'Segundo administrador']);
         $this->freezeAt('2026-11-29 17:15:00');
         $this->actingAs($secondAdmin);

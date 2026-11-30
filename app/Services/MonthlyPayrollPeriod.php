@@ -196,6 +196,12 @@ final class MonthlyPayrollPeriod
         ]);
     }
 
+    private function currentCommissionRows(int $companyId, ?int $periodId): Builder
+    {
+        return DB::table('import_rows')->where('batch_id', $this->commissionBatches($companyId)
+            ->where('b.payroll_period_id', $periodId)->latest('b.id')->limit(1)->select('b.id'));
+    }
+
     /**
      * @param  array<string, mixed>  $data
      * @param  list<string>  $fields
@@ -209,7 +215,23 @@ final class MonthlyPayrollPeriod
             $key = ['period_id' => $period->id, 'employee_id' => $employeeId];
             $before = (clone $records)->where($key)->first();
             $prior = $before === null ? [] : json_decode($before->inputs, true, flags: JSON_THROW_ON_ERROR);
+            $commissionOverride = null;
+            if (in_array('other_bonuses', $fields, true)) {
+                $batchId = $this->currentCommissionRows($companyId, $period->id)->where('employee_id', $employeeId)->value('batch_id');
+                if ($batchId !== null) {
+                    $amount = trim((string) ($data['other_bonuses'] ?? ''));
+                    if ($amount !== '') {
+                        $commissionOverride = ['batch_id' => (int) $batchId, 'amount' => $amount];
+                    }
+                    unset($data['other_bonuses']);
+                    $fields = array_diff($fields, ['other_bonuses']);
+                }
+                $fields[] = 'commission_bonus_override';
+            }
             $inputs = array_diff_key($prior, array_flip($fields));
+            if ($commissionOverride !== null) {
+                $inputs['commission_bonus_override'] = $commissionOverride;
+            }
             foreach ($data as $field => $value) {
                 if ($value !== null && trim((string) $value) !== '') {
                     $inputs[$field] = trim((string) $value);
@@ -358,9 +380,8 @@ final class MonthlyPayrollPeriod
             ->selectRaw("d.employee_id, count(*) filter (where d.status = 'absent') as absences,
                 count(*) filter (where d.late_minutes > 0) as late,
                 count(*) filter (where d.status = 'review' or d.incomplete_punches) as review");
-        $commissions = DB::table('import_rows')
-            ->where('batch_id', $this->commissionBatches($companyId)->where('b.payroll_period_id', $periodId)->latest('b.id')->limit(1)->select('b.id'))
-            ->selectRaw("employee_id, row_data_json->>'amount' as amount");
+        $commissions = $this->currentCommissionRows($companyId, $periodId)
+            ->selectRaw("employee_id, batch_id, row_data_json->>'amount' as amount");
 
         $employees = $this->employees($companyId, $start)
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
@@ -380,6 +401,7 @@ final class MonthlyPayrollPeriod
                 'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
                 'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'coverage.through_date',
                 'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
+                'commission.batch_id as commission_batch_id',
             ])
             ->selectRaw("coalesce(p.reported_salary, opening.historical_haber_basico) as salary,
                 nullif(concat_ws('-', nullif(e.identity_document, ''), nullif(e.identity_complement, '')), '') as document,
@@ -410,7 +432,16 @@ final class MonthlyPayrollPeriod
             json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR),
             array_flip(PayrollCalculation::CALCULATED_TOTALS),
         );
-        $effectiveInputs = $employee->commission_amount === null ? $inputs : array_replace($inputs, ['other_bonuses' => $employee->commission_amount]);
+        $commissionOverride = $inputs['commission_bonus_override'] ?? null;
+        unset($inputs['commission_bonus_override']);
+        $effectiveInputs = $inputs;
+        if ($employee->commission_batch_id !== null) {
+            unset($inputs['other_bonuses']);
+            if (($commissionOverride['batch_id'] ?? null) === (int) $employee->commission_batch_id) {
+                $inputs['other_bonuses'] = $commissionOverride['amount'];
+            }
+            $effectiveInputs['other_bonuses'] = $inputs['other_bonuses'] ?? $employee->commission_amount;
+        }
         $profile = $employee->seniority_base === null ? null : $this->profile($employee);
         $salary = $inputs['salary'] ?? $employee->salary;
         $hireDate = $inputs['hire_date'] ?? $employee->hire_date;

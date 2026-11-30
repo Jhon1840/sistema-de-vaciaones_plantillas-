@@ -7,6 +7,8 @@ use Brick\Math\RoundingMode;
 
 final class PayrollCalculation
 {
+    public const CALCULATED_TOTALS = ['gross', 'deductions', 'net'];
+
     public const BASE_DAYS = 30;
 
     public const DEFAULT_AFP_PERCENT = '12.71';
@@ -47,7 +49,6 @@ final class PayrollCalculation
                 ->dividedBy(BigDecimal::of($inputs['worked_days'] ?? self::BASE_DAYS)->multipliedBy(8), 2, RoundingMode::HalfUp);
         $gross = $basic->plus($seniority)->plus($extra)->plus($inputs['production_bonus'] ?? '0')
             ->plus($inputs['other_bonuses'] ?? '0')->plus($inputs['sunday_pay'] ?? '0');
-        $gross = isset($inputs['gross']) ? BigDecimal::of($inputs['gross']) : $gross;
 
         $afp = $this->percent($gross, $afpPercent);
         foreach ($tiers as $tier) {
@@ -61,8 +62,7 @@ final class PayrollCalculation
         $attendance = $gross->multipliedBy($absenceDays + $lateDiscountDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
         $other = isset($inputs['other']) ? BigDecimal::of($inputs['other']) : $attendance->plus($inputs['other_deductions'] ?? '0');
         $deductions = $afp->plus($inputs['rc_iva'] ?? '0')->plus($other)->plus($inputs['advance'] ?? '0');
-        $deductions = isset($inputs['deductions']) ? BigDecimal::of($inputs['deductions']) : $deductions;
-        $net = $inputs['net'] ?? (string) $gross->minus($deductions);
+        $net = (string) $gross->minus($deductions);
 
         return [
             'basic' => (string) $basic, 'seniority' => (string) $seniority, 'extra_pay' => (string) $extra,

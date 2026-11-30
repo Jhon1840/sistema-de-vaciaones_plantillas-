@@ -36,9 +36,19 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll = app(MonthlyPayrollPeriod::class);
         $month = $payroll->start('2026-11');
         $this->assertSame('381.30', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
-        $payroll->saveCell($company, $month, $employee, $admin->id, 'gross', '15000');
-        $this->assertSame('1929.50', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
-        $payroll->saveCell($company, $month, $employee, $admin->id, 'gross', null);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'basic', '15000');
+        DB::table('monthly_payroll_inputs')->where('employee_id', $employee)->update([
+            'inputs' => json_encode([
+                'basic' => '15000', 'gross' => '1', 'deductions' => '1', 'net' => '1',
+                'rc_iva' => '25.50', 'other' => '35.00', 'advance' => '100',
+            ], JSON_THROW_ON_ERROR),
+        ]);
+        $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('15000.00', $cells['gross']);
+        $this->assertSame('1929.50', $cells['afp']);
+        $this->assertSame('2090.00', $cells['deductions']);
+        $this->assertSame('12910.00', $cells['net']);
+        DB::table('monthly_payroll_inputs')->where('employee_id', $employee)->delete();
 
         $this->actingAs($admin)->get("/admin/employees/{$employee}/edit")->assertOk()
             ->assertSee('Tipo de anticipo')->assertSee('Quincena')

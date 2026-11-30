@@ -123,7 +123,7 @@ final class MonthlyPayrollPeriod
 
     public function saveCell(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, string $field, ?string $value): void
     {
-        abort_unless(isset(GeneratedPayrollWorkbook::COLUMNS[$field]), 404);
+        abort_unless(GeneratedPayrollWorkbook::isEditable($field), 404);
         validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field)]])->validate();
         $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
     }
@@ -406,7 +406,10 @@ final class MonthlyPayrollPeriod
     private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag): array
     {
         $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
-        $inputs = json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $inputs = array_diff_key(
+            json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR),
+            array_flip(PayrollCalculation::CALCULATED_TOTALS),
+        );
         $effectiveInputs = $employee->commission_amount === null ? $inputs : array_replace($inputs, ['other_bonuses' => $employee->commission_amount]);
         $profile = $employee->seniority_base === null ? null : $this->profile($employee);
         $salary = $inputs['salary'] ?? $employee->salary;

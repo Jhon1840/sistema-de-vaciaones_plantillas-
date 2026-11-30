@@ -354,7 +354,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
     private function cellField(array $arguments): string
     {
         $field = $arguments['field'] ?? null;
-        abort_unless(is_string($field) && isset(GeneratedPayrollWorkbook::COLUMNS[$field]), 404);
+        abort_unless(is_string($field) && GeneratedPayrollWorkbook::isEditable($field), 404);
 
         return $field;
     }

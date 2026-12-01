@@ -67,7 +67,7 @@ podman compose cp 'resources/excel/HORARIO Y FERIADOS POR SUCURSAL (1).xlsx' app
 podman compose exec app php artisan leave:calendar-import /tmp/leave-calendar.xlsx
 ```
 
-En `/admin/leave`, Talento Humano registra solicitudes que quedan aprobadas de inmediato con su cuenta como autorizador. Las vacaciones se descuentan al registrar la solicitud. La misma cuenta puede cancelarla desde el detalle y, si hubo un descuento de vacaciones, los días vuelven al saldo del empleado. Las solicitudes pendientes del flujo anterior aún se pueden resolver desde el detalle.
+En `/admin/leave`, Quien tiene el permiso de registrar licencias puede crear solicitudes que quedan aprobadas de inmediato con su cuenta como autorizador. Las vacaciones se descuentan al registrar la solicitud. La misma cuenta puede cancelarla desde el detalle si tiene el permiso de resolver y cancelar licencias y, si hubo un descuento de vacaciones, los días vuelven al saldo del empleado. Las solicitudes pendientes del flujo anterior aún se pueden resolver desde el detalle.
 
 ## Asistencia mensual
 

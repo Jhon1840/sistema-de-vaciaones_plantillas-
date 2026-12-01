@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
-use App\Services\AdminAccess;
 use App\Services\AdminAudit;
 use App\Services\LeaveCalendar;
 use App\Services\OperatingCompany;
@@ -53,13 +52,12 @@ final class LeaveRequestController extends Controller
             ])->withQueryString(),
             'branches' => DB::table('branches')->where('company_id', $company)->orderBy('name')->get(['id', 'name']),
             'types' => $this->types($company), 'filters' => $filters,
-            'canCreate' => $request->user()->can('leave.create') && $this->isTalentHuman($request->user()->id),
+            'canCreate' => $request->user()->can('leave.create'),
         ]);
     }
 
     public function create(Request $request): View
     {
-        abort_unless($this->isTalentHuman($request->user()->id), 403);
 
         return view('admin.leave.create', [
             'types' => $this->types($this->company->id()),
@@ -70,7 +68,6 @@ final class LeaveRequestController extends Controller
 
     public function employees(Request $request): JsonResponse
     {
-        abort_unless($this->isTalentHuman($request->user()->id), 403);
         $input = $request->validate(['q' => ['nullable', 'string', 'max:100']]);
         $query = $this->employeeQuery($this->company->id());
         if (isset($input['q'])) {
@@ -86,7 +83,6 @@ final class LeaveRequestController extends Controller
 
     public function preview(Request $request): JsonResponse
     {
-        abort_unless($this->isTalentHuman($request->user()->id), 403);
         $input = $request->validate($this->rangeRules());
         $company = $this->company->id();
         $employee = $this->employee($company, (int) $input['employee_id']);
@@ -97,7 +93,6 @@ final class LeaveRequestController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $actor = $request->user()->id;
-        abort_unless($this->isTalentHuman($actor), 403);
         $input = $request->validate([...$this->rangeRules(),
             'request_type_id' => ['required', 'integer', 'min:1'], 'reason_id' => ['required', 'integer', 'min:1'],
             'approver_user_id' => ['prohibited'],
@@ -276,8 +271,7 @@ final class LeaveRequestController extends Controller
     private function canDecide(Request $request, object $record): bool
     {
         return $request->user()->id === (int) $record->approver_user_id
-            && $request->user()->can('leave.decide')
-            && $this->isTalentHuman($request->user()->id);
+            && $request->user()->can('leave.decide');
     }
 
     private function requests(int $company): Builder
@@ -285,13 +279,6 @@ final class LeaveRequestController extends Controller
         return DB::table('leave_requests as r')->join('employees as e', 'e.id', '=', 'r.employee_id')
             ->join('leave_request_types as t', 't.id', '=', 'r.request_type_id')->where('e.company_id', $company)
             ->where('t.company_id', $company)->whereNotNull('r.calendar_summary');
-    }
-
-    private function isTalentHuman(int $user): bool
-    {
-        return DB::table('users as u')->join('role_user as ru', 'ru.user_id', '=', 'u.id')
-            ->join('roles as role', 'role.id', '=', 'ru.role_id')->where('role.key', AdminAccess::TALENT_HUMAN)
-            ->where('u.id', $user)->where('u.active', true)->whereNotNull('u.email_verified_at')->exists();
     }
 
     private function types(int $company): array

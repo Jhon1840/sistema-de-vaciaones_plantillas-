@@ -16,7 +16,7 @@ final class MonthlyAttendanceImport
 
     public function __construct(private AttendanceWorkbook $workbook, private AttendanceDay $day) {}
 
-    public function import(string $path, int $companyId, int $actor, string $period, ?string $cutoff): void
+    public function import(string $path, int $companyId, int $actor, string $period, ?string $cutoff, ?int $branchId = null): void
     {
         $start = CarbonImmutable::createFromFormat('!Y-m', $period, self::ZONE)->startOfMonth();
         $maximum = min($start->endOfMonth()->toDateString(), now(self::ZONE)->subDay()->toDateString());
@@ -26,32 +26,48 @@ final class MonthlyAttendanceImport
         }
         $from = $start->toDateString();
 
-        DB::transaction(function () use ($path, $companyId, $actor, $from, $through): void {
+        DB::transaction(function () use ($path, $companyId, $actor, $from, $through, $branchId): void {
             DB::table('companies')->where('id', $companyId)->lockForUpdate()->first();
             $branches = DB::table('branches')->where('company_id', $companyId)->get(['id', 'code', 'name', 'work_schedule_id'])->keyBy('id');
-            $month = DB::table('attendance_months')->where(['company_id' => $companyId, 'month_start' => $from])->first();
-            $days = DB::table('attendance_days')->where('attendance_month_id', $month?->id);
-            if ($month !== null && (DB::table('payroll_item_attendance')->whereIn('attendance_day_id', (clone $days)->select('id'))->exists()
-                || DB::table('attendance_incidents')->whereIn('attendance_day_id', (clone $days)->select('id'))->exists())) {
-                throw ValidationException::withMessages(['file' => 'El mes ya tiene incidencias o datos de planilla asociados y no se puede reemplazar.']);
+            $months = DB::table('attendance_months')->where(['company_id' => $companyId, 'month_start' => $from]);
+            if ($branchId === null && (clone $months)->whereNotNull('branch_id')->exists()) {
+                throw ValidationException::withMessages(['file' => 'Este mes debe importarse por sucursal.']);
+            }
+            if ($branchId !== null && ! $branches->has($branchId)) {
+                throw ValidationException::withMessages(['import_branch' => 'Seleccione una sucursal de la empresa.']);
+            }
+            $month = (clone $months)->where('branch_id', $branchId)->first();
+            $legacyId = $branchId === null ? null : (clone $months)->whereNull('branch_id')->value('id');
+            $days = DB::table('attendance_days')->where(function (Builder $query) use ($month, $legacyId, $branchId): void {
+                $query->where('attendance_month_id', $month?->id ?? 0);
+                if ($legacyId !== null) {
+                    $query->orWhere(fn (Builder $legacy) => $legacy->where('attendance_month_id', $legacyId)->where('branch_id', $branchId));
+                }
+            });
+            if (DB::table('payroll_item_attendance')->whereIn('attendance_day_id', (clone $days)->select('id'))->exists()
+                || DB::table('attendance_incidents')->whereIn('attendance_day_id', (clone $days)->select('id'))->exists()) {
+                throw ValidationException::withMessages(['file' => 'La asistencia ya tiene incidencias o datos de planilla asociados y no se puede reemplazar.']);
             }
             if (DB::table('attendance_days as d')->join('employees as e', 'e.id', '=', 'd.employee_id')
                 ->where('e.company_id', $companyId)->whereNull('d.attendance_month_id')
+                ->when($branchId !== null, fn (Builder $query) => $query->where('d.branch_id', $branchId))
                 ->whereBetween('d.work_date', [$from, $through])->exists()) {
                 throw ValidationException::withMessages(['file' => 'El período contiene registros de asistencia de otro origen.']);
             }
 
             $monthId = $month?->id ?? DB::table('attendance_months')->insertGetId([
-                'company_id' => $companyId, 'month_start' => $from, 'through_date' => $through,
+                'company_id' => $companyId, 'month_start' => $from, 'branch_id' => $branchId, 'through_date' => $through,
                 'imported_by' => $actor, 'imported_at' => now(), 'source_rows' => 0, 'stored_events' => 0, 'identity_warnings' => 0,
             ]);
-            if ($month !== null) {
-                DB::table('attendance_events')->where('attendance_month_id', $monthId)->delete();
-                $days->whereNull('edited_at')->delete();
+            DB::table('attendance_events')->where('attendance_month_id', $monthId)->delete();
+            if ($legacyId !== null) {
+                DB::table('attendance_events')->where('attendance_month_id', $legacyId)->where('branch_id', $branchId)->delete();
             }
+            (clone $days)->whereNull('edited_at')->delete();
+            $days->whereNotNull('edited_at')->update(['attendance_month_id' => $monthId]);
 
-            [$rows, $events] = $this->saveEvents($path, (int) $monthId, $companyId, $from, $through, $branches);
-            $this->saveDays((int) $monthId, $companyId, $from, $through, $branches);
+            [$rows, $events] = $this->saveEvents($path, (int) $monthId, $companyId, $from, $through, $branches, $branchId);
+            $this->saveDays((int) $monthId, $companyId, $from, $through, $branches, $branchId);
             DB::table('attendance_months')->where('id', $monthId)->update([
                 'through_date' => $through, 'imported_by' => $actor, 'imported_at' => now(),
                 'source_rows' => $rows, 'stored_events' => $events, 'identity_warnings' => 0,
@@ -60,7 +76,7 @@ final class MonthlyAttendanceImport
     }
 
     /** @return array{int, int} */
-    private function saveEvents(string $path, int $monthId, int $companyId, string $from, string $through, Collection $branches): array
+    private function saveEvents(string $path, int $monthId, int $companyId, string $from, string $through, Collection $branches, ?int $selectedBranch): array
     {
         $employeeIds = DB::table('employees')->where('company_id', $companyId)->pluck('id', 'employee_code');
         $branchKeys = [];
@@ -92,6 +108,9 @@ final class MonthlyAttendanceImport
                 $this->invalidRow($event['row'], 'la columna Sucursal no identifica una ubicación única de la empresa.');
             }
             $branchId = reset($matches);
+            if ($selectedBranch !== null && $branchId !== $selectedBranch) {
+                $this->invalidRow($event['row'], 'la marcación corresponde a otra sucursal.');
+            }
             $direction = $event['direction'];
             $batch[] = [
                 'attendance_month_id' => $monthId, 'branch_id' => $branchId, 'employee_id' => $employeeId,
@@ -113,7 +132,7 @@ final class MonthlyAttendanceImport
         return [$count, $stored];
     }
 
-    private function saveDays(int $monthId, int $companyId, string $from, string $through, Collection $branches): void
+    private function saveDays(int $monthId, int $companyId, string $from, string $through, Collection $branches, ?int $selectedBranch): void
     {
         $schedules = DB::table('work_schedules')->where('company_id', $companyId)->where('active', true)
             ->whereIn('id', $branches->pluck('work_schedule_id')->filter())->pluck('late_tolerance_minutes', 'id');
@@ -135,10 +154,15 @@ final class MonthlyAttendanceImport
             ->where(fn (Builder $query) => $query->whereNull('e.termination_date')->orWhere('e.termination_date', '>=', $from))
             ->where(fn (Builder $query) => $query->whereNotNull('e.termination_date')->orWhereNull('e.archived_at')->orWhere('e.archived_at', '>=', $from))
             ->select(['e.id', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'p.branch_id'])
-            ->chunkById(150, function (Collection $employees) use ($monthId, $branches, $weekdays, $schedules, $holidays, $dates, $processedAt, $from, $through): void {
+            ->chunkById(150, function (Collection $employees) use ($monthId, $branches, $weekdays, $schedules, $holidays, $dates, $processedAt, $from, $through, $selectedBranch): void {
                 $ids = $employees->pluck('id');
                 $events = DB::table('attendance_events')->where('attendance_month_id', $monthId)->whereIn('employee_id', $ids)
                     ->orderBy('occurred_at')->orderBy('id')->get(['employee_id', 'branch_id', 'occurred_at', 'direction'])->groupBy('employee_id');
+                $otherDays = $selectedBranch === null ? collect() : DB::table('attendance_days')
+                    ->whereIn('employee_id', $ids)->whereBetween('work_date', [$from, $through])
+                    ->where(fn (Builder $query) => $query->whereNull('attendance_month_id')->orWhere('attendance_month_id', '!=', $monthId))
+                    ->get(['employee_id', 'work_date'])->groupBy('employee_id')
+                    ->map(fn (Collection $days) => $days->keyBy('work_date'));
                 $assignments = DB::table('employee_assignments')->whereIn('employee_id', $ids)->where('valid_from', '<=', $through)
                     ->where(fn (Builder $query) => $query->whereNull('valid_to')->orWhere('valid_to', '>=', $from))
                     ->orderByDesc('valid_from')->orderByDesc('id')->get()->groupBy('employee_id');
@@ -161,8 +185,21 @@ final class MonthlyAttendanceImport
                         $records = $dailyEvents->get($key, collect());
                         $locations = $records->pluck('branch_id')->unique();
                         $assignment = $employeeAssignments->first(fn (object $item) => $item->valid_from <= $key && ($item->valid_to === null || $item->valid_to >= $key));
-                        $branchId = $locations->first() ?? $assignment->branch_id
-                            ?? ($eventBranches->count() === 1 ? $eventBranches->first() : $employee->branch_id);
+                        $fallbackBranch = $selectedBranch === null && $eventBranches->count() === 1
+                            ? $eventBranches->first()
+                            : $employee->branch_id;
+                        $branchId = $locations->first() ?? $assignment->branch_id ?? $fallbackBranch;
+                        if ($otherDays->get($employee->id)?->has($key)) {
+                            if ($records->isNotEmpty()) {
+                                throw ValidationException::withMessages([
+                                    'file' => "Un empleado con marcas el {$key} ya tiene una jornada registrada en otra carga de asistencia.",
+                                ]);
+                            }
+                            continue;
+                        }
+                        if ($selectedBranch !== null && $branchId !== $selectedBranch) {
+                            continue;
+                        }
                         $branch = $branches->get($branchId);
                         $scheduleId = $branch->work_schedule_id ?? null;
                         $schedule = $weekdays->get($scheduleId)?->get($date->dayOfWeekIso);

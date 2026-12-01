@@ -36,13 +36,18 @@ final class AttendanceController extends Controller
         $months = DB::table('attendance_months')->where('company_id', $companyId);
         $period = $filters['period'] ?? substr((string) ((clone $months)->max('month_start')
             ?? now(MonthlyAttendanceImport::ZONE)->subMonthNoOverflow()->format('Y-m')), 0, 7);
-        $month = $months->where('month_start', $period.'-01')->first();
+        $months->where('month_start', $period.'-01');
+        $monthIds = (clone $months)->select('id');
+        $month = (clone $months)->selectRaw('max(through_date) as through_date, sum(source_rows) as source_rows, sum(identity_warnings) as identity_warnings')
+            ->havingRaw('count(*) > 0')->first();
         $rows = $details = $employee = null;
         $employeesWithEvents = 0;
         if ($month !== null) {
-            $employeesWithEvents = DB::table('attendance_events')->where('attendance_month_id', $month->id)->distinct()->count('employee_id');
-            $days = DB::table('attendance_days as d')->where('d.attendance_month_id', $month->id)
-                ->where('d.work_date', '<=', $month->through_date);
+            $events = DB::table('attendance_events')->whereIn('attendance_month_id', $monthIds);
+            $month->stored_events = (clone $events)->count();
+            $employeesWithEvents = $events->distinct()->count('employee_id');
+            $days = DB::table('attendance_days as d')->join('attendance_months as m', 'm.id', '=', 'd.attendance_month_id')
+                ->whereIn('d.attendance_month_id', $monthIds)->whereColumn('d.work_date', '<=', 'm.through_date');
             $totals = (clone $days)->leftJoin('branches as b', 'b.id', '=', 'd.branch_id')->groupBy('d.employee_id')
                 ->selectRaw("
                     d.employee_id, string_agg(distinct b.name, ', ' order by b.name) as branches,
@@ -85,15 +90,17 @@ final class AttendanceController extends Controller
 
     public function store(Request $request, OperatingCompany $company, MonthlyAttendanceImport $import): RedirectResponse
     {
+        $companyId = $company->id();
         $input = $request->validate([
+            'import_branch' => ['required', 'integer', Rule::exists('branches', 'id')->where('company_id', $companyId)],
             'period' => ['required', 'date_format:Y-m'],
             'through' => ['nullable', 'date_format:Y-m-d'],
             'file' => ['required', 'file', 'mimes:xlsx', 'max:10240'],
             'confirmed' => ['accepted'],
         ]);
-        $import->import($request->file('file')->getPathname(), $company->id(), (int) $request->user()->id, $input['period'], $input['through'] ?? null);
+        $import->import($request->file('file')->getPathname(), $companyId, (int) $request->user()->id, $input['period'], $input['through'] ?? null, (int) $input['import_branch']);
 
-        return to_route('admin.attendance.index', ['period' => $input['period']])->with('success', 'Marcaciones importadas y resumen mensual actualizado.');
+        return to_route('admin.attendance.index', ['period' => $input['period'], 'branch' => $input['import_branch']])->with('success', 'Marcaciones importadas y resumen mensual actualizado.');
     }
 
     public function edit(int $day, OperatingCompany $company): View

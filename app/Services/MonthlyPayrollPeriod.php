@@ -379,7 +379,7 @@ final class MonthlyPayrollPeriod
         $attendance = DB::table('attendance_days as d')->join('attendance_months as m', 'm.id', '=', 'd.attendance_month_id')
             ->where(['m.company_id' => $companyId, 'm.month_start' => $start->toDateString()])
             ->whereColumn('d.work_date', '<=', 'm.through_date')->groupBy('d.employee_id')
-            ->selectRaw("d.employee_id, count(*) filter (where d.status = 'absent') as absences,
+            ->selectRaw("d.employee_id, min(m.through_date) as through_date, count(*) filter (where d.status = 'absent') as absences,
                 count(*) filter (where d.late_minutes > 0) as late,
                 count(*) filter (where d.status = 'review' or d.incomplete_punches) as review");
         $commissions = $this->currentCommissionRows($companyId, $periodId)
@@ -393,15 +393,13 @@ final class MonthlyPayrollPeriod
             ->leftJoinSub($opening, 'opening', 'opening.employee_id', '=', 'e.id')
             ->leftJoinSub($attendance, 'att', 'att.employee_id', '=', 'e.id')
             ->leftJoinSub($commissions, 'commission', 'commission.employee_id', '=', 'e.id')
-            ->leftJoin('attendance_months as coverage', fn (JoinClause $join) => $join->on('coverage.company_id', '=', 'e.company_id')
-                ->where('coverage.month_start', $start->toDateString()))
             ->leftJoin('monthly_payroll_inputs as changes', fn (JoinClause $join) => $join->on('changes.employee_id', '=', 'e.id')
                 ->where('changes.period_id', $periodId))
             ->select([
                 'e.id', 'e.employee_code', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'e.nationality', 'e.date_of_birth',
                 'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.name as branch', 'j.name as position',
                 'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
-                'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'coverage.through_date',
+                'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'att.through_date',
                 'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
                 'commission.batch_id as commission_batch_id',
             ])
@@ -414,7 +412,9 @@ final class MonthlyPayrollPeriod
             : [];
         $data = $this->emptyCalculation();
         foreach ($employees as $employee) {
-            $data['through'] = $employee->through_date;
+            if ($employee->through_date !== null) {
+                $data['through'] = min($data['through'] ?? $employee->through_date, $employee->through_date);
+            }
             $data['review'] += (int) $employee->review;
             $data['missing_attendance'] += (int) ($employee->absences === null);
             $advanceFlag = $employee->employee_advance_flag ?? $employee->advance_flag ?? $flags[$employee->opening_row_number] ?? null;

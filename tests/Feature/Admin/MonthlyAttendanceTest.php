@@ -159,6 +159,7 @@ final class MonthlyAttendanceTest extends TestCase
         $this->actingAs($this->administrativeUser());
         $santaFile = $this->workbook([['1', 'SCZ', '03/08/2026 08:11', 'M/Ent']]);
         $pazFile = $this->workbook([['2', 'La Paz', '05/08/2026 08:10', 'M/Ent']]);
+        $conflictFile = $this->workbook([['1', 'La Paz', '03/08/2026 08:20', 'M/Ent']]);
         try {
             foreach ([[$santa, $santaFile, '03'], [$paz, $pazFile, '05'], [$santa, $santaFile, '03']] as [$branch, $path, $day]) {
                 $this->post('/admin/attendance', [
@@ -169,10 +170,18 @@ final class MonthlyAttendanceTest extends TestCase
             $this->post('/admin/attendance', [
                 'period' => '2026-08', 'import_branch' => $paz, 'confirmed' => '1',
                 'file' => new UploadedFile($santaFile, 'marcaciones.xlsx', test: true),
-            ])->assertSessionHasErrors('file');
+            ])->assertSessionHasErrors(['file' => 'Fila 2: la marcación corresponde a otra sucursal.']);
+            $this->post('/admin/attendance', [
+                'period' => '2026-08', 'import_branch' => $paz, 'confirmed' => '1',
+                'file' => new UploadedFile($conflictFile, 'marcaciones.xlsx', test: true),
+            ])->assertSessionHasErrors([
+                'file' => 'Un empleado con marcas el 2026-08-03 ya tiene una jornada registrada en otra carga de asistencia.',
+            ]);
 
             $this->assertDatabaseCount('attendance_months', 2);
             $this->assertDatabaseCount('attendance_events', 2);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $first, 'branch_id' => $santa, 'occurred_at' => '2026-08-03 08:11:00']);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $second, 'branch_id' => $paz, 'occurred_at' => '2026-08-05 08:10:00']);
             $this->assertDatabaseHas('attendance_months', ['branch_id' => $paz, 'through_date' => '2026-08-05']);
             $this->assertDatabaseMissing('attendance_days', ['employee_id' => $first, 'work_date' => '2026-08-05']);
             $this->assertDay($second, '2026-08-05', ['branch_id' => $paz, 'status' => 'review']);
@@ -180,6 +189,7 @@ final class MonthlyAttendanceTest extends TestCase
         } finally {
             unlink($santaFile);
             unlink($pazFile);
+            unlink($conflictFile);
         }
     }
 

@@ -186,18 +186,24 @@ class MonthlyPayrollCloseTest extends TestCase
         $this->assertDatabaseCount('payroll_runs', 1);
         $updated = $payroll->preview($company, $month);
         $this->assertSame(23, $updated['rows'][0]['attendance_workdays']);
-        $this->assertSame('312.61', $updated['rows'][0]['attendance_discount']);
-        $this->assertSame('156.30', $updated['rows'][0]['cells']['absence_discount']);
-        $this->assertSame('156.31', $updated['rows'][0]['cells']['other']);
-        $this->assertSame('2750.47', $updated['rows'][0]['cells']['net']);
+        $this->assertSame('256.30', $updated['rows'][0]['attendance_discount']);
+        $this->assertSame('100.00', $updated['rows'][0]['cells']['absence_discount']);
+        $this->assertSame('156.30', $updated['rows'][0]['cells']['other']);
+        $this->assertSame('2806.78', $updated['rows'][0]['cells']['net']);
         $this->assertSame(1, $updated['review']);
-        $this->assertFalse(GeneratedPayrollWorkbook::isEditable('absence_discount'));
 
         $payroll->saveCell($company, $month, $employee, $admin->id, 'other', '0');
         $withOverride = $payroll->preview($company, $month)['rows'][0]['cells'];
-        $this->assertSame('156.30', $withOverride['absence_discount']);
-        $this->assertSame('688.22', $withOverride['deductions']);
-        $this->assertSame('2906.78', $withOverride['net']);
+        $this->assertSame('100.00', $withOverride['absence_discount']);
+        $this->assertSame('631.92', $withOverride['deductions']);
+        $this->assertSame('2963.08', $withOverride['net']);
+        $component->call('mountAction', 'editCell', ['employee' => $employee, 'field' => 'absence_discount'])
+            ->set('mountedActions.0.data.value', '75.50')->call('callMountedAction')->assertHasNoErrors();
+        $edited = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('75.50', $edited['absence_discount']);
+        $this->assertSame('607.42', $edited['deductions']);
+        $this->assertSame('2987.58', $edited['net']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'absence_discount', null);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'other', null);
 
         $component->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($updated)]);
@@ -205,7 +211,7 @@ class MonthlyPayrollCloseTest extends TestCase
             (string) $component->instance()->getMountedAction()->getModalDescription());
         $component->call('callMountedAction')->assertSee('Planilla cerrada');
         $this->get('/admin/payroll')->assertOk()->assertSee('Cerrado')->assertDontSee('LIQUIDO PAGABLE');
-        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('DESCUENTO POR FALTAS')->assertSee('2750.47')
+        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('DESCUENTO POR FALTAS')->assertSee('2806.78')
             ->assertSee('Generar boletas PDF')->assertDontSee('Novedades');
         $this->assertDatabaseHas('payroll_runs', ['run_version' => 2, 'status' => 'CLOSED', 'source_import_batch_id' => null]);
         $this->assertDatabaseHas('payroll_runs', ['id' => $importedRun, 'status' => 'DRAFT']);
@@ -248,16 +254,16 @@ class MonthlyPayrollCloseTest extends TestCase
             $this->assertCount(37, $rows[0]);
             $this->assertSame('CODIGO DE EMPLEADO', $rows[0][1]);
             $this->assertSame('DESCUENTO POR FALTAS', $rows[0][31]);
-            $this->assertEquals(156.30, $rows[1][31]);
-            $this->assertEquals(156.30, $rows[2][31]);
+            $this->assertEquals(100.00, $rows[1][31]);
+            $this->assertEquals(100.00, $rows[2][31]);
             $this->assertSame('LIQUIDO PAGABLE', $rows[0][35]);
-            $this->assertEquals(2750.47, $rows[1][35]);
-            $this->assertEquals(2750.47, $rows[2][35]);
+            $this->assertEquals(2806.78, $rows[1][35]);
+            $this->assertEquals(2806.78, $rows[2][35]);
 
             $readBack = app(MonthlyPayrollWorkbook::class)->read($path)['rows'][0];
-            $this->assertSame('156.30', $readBack['cells']['absence_discount']);
-            $this->assertSame('156.3100', $readBack['historical']['otros_descuentos']);
-            $this->assertSame('2750.4700', $readBack['historical']['liquido_pagable']);
+            $this->assertSame('100.00', $readBack['cells']['absence_discount']);
+            $this->assertSame('156.3000', $readBack['historical']['otros_descuentos']);
+            $this->assertSame('2806.7800', $readBack['historical']['liquido_pagable']);
         } finally {
             $reader->close();
             unlink($path);

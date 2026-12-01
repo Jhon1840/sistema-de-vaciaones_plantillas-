@@ -61,8 +61,11 @@ final class MonthlyPayrollWorkbook
                     if ($offset === null) {
                         $offset = $this->headerOffset($cells, $legacySheet);
                         $hasAdvanceFlag = $offset === 1 && mb_strtoupper($this->text($cells[2] ?? null)) === 'ANTICIPO';
-                        $hasAbsenceDiscount = $offset === 1 && mb_strtoupper($this->text($cells[self::ABSENCE_DISCOUNT_COLUMN] ?? null))
-                            === GeneratedPayrollWorkbook::COLUMNS['absence_discount'];
+                        $hasAbsenceDiscount = $offset === 1 && in_array(
+                            mb_strtoupper($this->text($cells[self::ABSENCE_DISCOUNT_COLUMN] ?? null)),
+                            [GeneratedPayrollWorkbook::COLUMNS['absence_discount'], 'DESCUENTO POR DÍAS'],
+                            true,
+                        );
                         $hasNationality = $offset !== null && mb_strtoupper($this->text($cells[8 + $offset] ?? null)) === 'NAC.';
                         $hasBirthDate = $offset !== null && mb_strtoupper($this->text($cells[9 + $offset] ?? null)) === 'FECHA DE NACIM.';
 

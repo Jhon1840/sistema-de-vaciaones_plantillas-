@@ -301,7 +301,7 @@ final class MonthlyPayrollPeriod
             $run = DB::table('payroll_runs')->insertGetId([
                 'period_id' => $period->id, 'run_version' => $version, 'status' => 'CLOSED',
                 'calculation_config_json' => json_encode([
-                    'origin' => 'live', 'formula_version' => 2, 'base_days' => PayrollCalculation::BASE_DAYS,
+                    'origin' => 'live', 'formula_version' => 3, 'base_days' => PayrollCalculation::BASE_DAYS,
                     'opening_batch_id' => $this->upload->openingBatch($companyId),
                     'attendance' => array_intersect_key($data, array_flip(['through', 'review', 'missing_attendance'])),
                 ], JSON_THROW_ON_ERROR),

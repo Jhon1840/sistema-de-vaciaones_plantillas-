@@ -145,7 +145,7 @@
                                         </th>
                                     @else
                                         <td title="{{ match ($key) {
-                                            'absence_discount' => isset($row['cells'][$key]) ? $row['absence_days'] . ' faltas · ' . $row['attendance_workdays'] . ' días laborables del mes' : '',
+                                            'absence_discount' => isset($row['cells'][$key]) ? $row['absence_days'] . ' faltas' : '',
                                             'other' => $row['late_days'] . ' días con atraso · ' . $row['late_discount_days'] . ' días de descuento por atraso',
                                             default => '',
                                         } }}">

@@ -11,7 +11,7 @@
                 </div>
                 <p class="workforce-muted">Por defecto se calcula hasta el fin del mes o hasta ayer si el mes sigue en curso.</p>
                 <label class="workforce-field">
-                    <span><x-filament::input.checkbox name="confirmed" value="1" required /> El archivo cubre a todo el personal de la sucursal hasta el corte. Los días laborables sin marcas se registrarán como faltas. Al volver a importar, se conservarán las correcciones manuales.</span>
+                    <span><x-filament::input.checkbox name="confirmed" value="1" required /> El archivo cubre a todo el personal de la sucursal hasta el corte. Los días laborables sin marcas se registrarán como faltas. La carga reemplaza el ajuste de «Descuento por faltas» en la planilla para el personal cubierto. Se conservan las correcciones de las jornadas de asistencia.</span>
                 </label>
                 <div><x-filament::button type="submit" icon="heroicon-o-arrow-up-tray">Importar Excel</x-filament::button></div>
             </form>

@@ -2,12 +2,17 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Livewire\MonthlyPayroll;
 use App\Models\User;
 use App\Services\MonthlyAttendanceImport;
+use App\Services\MonthlyPayrollPeriod;
+use App\Services\PayrollImportService;
 use DateTimeImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\TestCase;
@@ -160,13 +165,27 @@ final class MonthlyAttendanceTest extends TestCase
         $santaFile = $this->workbook([['1', 'SCZ', '03/08/2026 08:11', 'M/Ent']]);
         $pazFile = $this->workbook([['2', 'La Paz', '05/08/2026 08:10', 'M/Ent']]);
         $conflictFile = $this->workbook([['1', 'La Paz', '03/08/2026 08:20', 'M/Ent']]);
+        $period = DB::table('payroll_periods')->insertGetId([
+            'company_id' => $company, 'year' => 2026, 'month' => 8,
+            'period_start' => '2026-08-01', 'period_end' => '2026-08-31', 'status' => 'OPEN',
+        ]);
         try {
-            foreach ([[$santa, $santaFile, '03'], [$paz, $pazFile, '05'], [$santa, $santaFile, '03']] as [$branch, $path, $day]) {
+            foreach ([[$santa, $santaFile, '03'], [$paz, $pazFile, '05']] as [$branch, $path, $day]) {
                 $this->post('/admin/attendance', [
                     'period' => '2026-08', 'import_branch' => $branch, 'through' => '2026-08-'.$day,
                     'confirmed' => '1', 'file' => new UploadedFile($path, 'marcaciones.xlsx', test: true),
                 ])->assertSessionHasNoErrors();
             }
+            foreach ([$first, $second] as $employee) {
+                DB::table('monthly_payroll_inputs')->insert([
+                    'period_id' => $period, 'employee_id' => $employee,
+                    'inputs' => json_encode(['absence_discount' => '15.25', 'other' => '2.00'], JSON_THROW_ON_ERROR),
+                ]);
+            }
+            $this->post('/admin/attendance', [
+                'period' => '2026-08', 'import_branch' => $santa, 'through' => '2026-08-03',
+                'confirmed' => '1', 'file' => new UploadedFile($santaFile, 'marcaciones.xlsx', test: true),
+            ])->assertSessionHasNoErrors();
             $this->post('/admin/attendance', [
                 'period' => '2026-08', 'import_branch' => $paz, 'confirmed' => '1',
                 'file' => new UploadedFile($santaFile, 'marcaciones.xlsx', test: true),
@@ -179,6 +198,8 @@ final class MonthlyAttendanceTest extends TestCase
             ]);
 
             $this->assertDatabaseCount('attendance_months', 2);
+            $this->assertDatabaseHas('monthly_payroll_inputs', ['employee_id' => $first, 'inputs->absence_discount' => null, 'inputs->other' => '2.00']);
+            $this->assertDatabaseHas('monthly_payroll_inputs', ['employee_id' => $second, 'inputs->absence_discount' => '15.25', 'inputs->other' => '2.00']);
             $this->assertDatabaseCount('attendance_events', 2);
             $this->assertDatabaseHas('attendance_events', ['employee_id' => $first, 'branch_id' => $santa, 'occurred_at' => '2026-08-03 08:11:00']);
             $this->assertDatabaseHas('attendance_events', ['employee_id' => $second, 'branch_id' => $paz, 'occurred_at' => '2026-08-05 08:10:00']);
@@ -190,6 +211,103 @@ final class MonthlyAttendanceTest extends TestCase
             unlink($santaFile);
             unlink($pazFile);
             unlink($conflictFile);
+        }
+    }
+
+    public function test_absence_discount_uses_the_latest_successful_action_for_the_employee_and_month(): void
+    {
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 5)->setTime(16, 0));
+        Storage::fake('local');
+        [$company, $santa, $paz] = $this->calendar();
+        $employee = $this->employee($company, $santa, '1');
+        $otherEmployee = $this->employee($company, $paz, '2');
+        DB::table('employee_profiles')->where('employee_id', $employee)->update(['reported_salary' => '4000.25']);
+        DB::table('non_working_days')->insert([
+            'company_id' => $company, 'branch_id' => $santa, 'calendar_date' => '2026-11-02',
+            'label' => 'Feriado local', 'day_type' => 'holiday', 'affects_attendance' => true,
+        ]);
+        $admin = $this->administrativeUser();
+        $this->actingAs($admin);
+        $source = app(PayrollImportService::class)->registerSource($company, $admin->id, 'apertura.xlsx', 'xlsx', 'apertura');
+        DB::table('import_batches')->where('id', $source)->update(['status' => 'COMMITTED']);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $previousMonth = $payroll->start('2026-10');
+        $payroll->saveInputs($company, $month, $employee, $admin->id, [
+            'production_bonus' => '599.75', 'rc_iva' => '15', 'advance' => '40',
+        ]);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'other', '20.00');
+        $payroll->saveCell($company, $previousMonth, $employee, $admin->id, 'absence_discount', '32.50');
+        $payroll->saveCell($company, $month, $otherEmployee, $admin->id, 'absence_discount', '18.50');
+
+        $firstPunch = ['1', 'SCZ', '04/11/2026 08:00', 'M/Ent'];
+        $original = $this->workbook([$firstPunch]);
+        $replacement = $this->workbook([
+            ['1', 'SCZ', '03/11/2026 08:00', 'M/Ent'],
+            ['1', 'SCZ', '03/11/2026 12:30', 'M/Sal'],
+            ['1', 'SCZ', '03/11/2026 13:30', 'M/Ent'],
+            ['1', 'SCZ', '03/11/2026 17:00', 'M/Sal'],
+            $firstPunch,
+        ]);
+        $invalid = $this->workbook([$firstPunch, ['missing', 'SCZ', '04/11/2026 09:00', 'M/Ent']]);
+        $otherBranch = $this->workbook([['2', 'LAPAZ', '04/11/2026 08:00', 'M/Ent']]);
+        $upload = fn (int $branch, string $path) => $this->post('/admin/attendance', [
+            'period' => '2026-11', 'import_branch' => $branch, 'through' => '2026-11-04',
+            'confirmed' => '1', 'file' => new UploadedFile($path, 'marcaciones.xlsx', test: true),
+        ]);
+        $readRow = fn (int $id, $period): array => collect($payroll->preview($company, $period)['rows'])->firstWhere('employee_id', $id);
+
+        try {
+            $upload($santa, $original)->assertSessionHasNoErrors();
+            $row = $readRow($employee, $month);
+            $this->assertSame(1, $row['absence_days']);
+            $this->assertSame(1, $row['attendance_review']);
+            $this->assertSame('133.34', $row['cells']['absence_discount']);
+            $this->assertSame('4600.00', $row['cells']['gross']);
+            $this->assertSame('793.00', $row['cells']['deductions']);
+            $this->assertSame('3807.00', $row['cells']['net']);
+            $this->assertDay($employee, '2026-11-01', ['status' => 'non_working']);
+            $this->assertDay($employee, '2026-11-02', ['status' => 'non_working']);
+
+            $component = Livewire::test(MonthlyPayroll::class, ['month' => '2026-11'])->assertSee('DESCUENTO POR FALTAS');
+            $cell = ['employee' => $employee, 'field' => 'absence_discount'];
+            $component->call('mountAction', 'editCell', $cell)
+                ->set('mountedActions.0.data.value', '-1')->call('callMountedAction')->assertHasErrors();
+            $this->assertSame('133.34', $readRow($employee, $month)['cells']['absence_discount']);
+            $component->set('mountedActions.0.data.value', '75.25')->call('callMountedAction')->assertHasNoErrors();
+            $this->assertSame('75.25', $readRow($employee, $month)['cells']['absence_discount']);
+            $component->call('mountAction', 'editCell', $cell)
+                ->set('mountedActions.0.data.value', null)->call('callMountedAction')->assertHasNoErrors();
+            $this->assertSame('133.34', $readRow($employee, $month)['cells']['absence_discount']);
+            $component->call('mountAction', 'editCell', $cell)
+                ->set('mountedActions.0.data.value', '0')->call('callMountedAction')->assertHasNoErrors();
+            $this->assertSame('0.00', $readRow($employee, $month)['cells']['absence_discount']);
+
+            $upload($paz, $otherBranch)->assertSessionHasNoErrors();
+            $upload($santa, $invalid)->assertSessionHasErrors('file');
+            $row = $readRow($employee, $month);
+            $this->assertSame('0', $row['inputs']['absence_discount']);
+            $this->assertSame(1, $row['absence_days']);
+            $this->assertSame('3940.34', $row['cells']['net']);
+            $component->call('mountAction', 'editCell', $cell)
+                ->set('mountedActions.0.data.value', '75.25')->call('callMountedAction')->assertHasNoErrors();
+            $payroll->saveCell($company, $month, $otherEmployee, $admin->id, 'absence_discount', '18.50');
+
+            $upload($santa, $replacement)->assertSessionHasNoErrors();
+            $row = $readRow($employee, $month);
+            $this->assertArrayNotHasKey('absence_discount', $row['inputs']);
+            $this->assertSame(0, $row['absence_days']);
+            $this->assertSame(1, $row['attendance_review']);
+            $this->assertSame('0.00', $row['cells']['absence_discount']);
+            $this->assertSame('20.00', $row['cells']['other']);
+            $this->assertSame('659.66', $row['cells']['deductions']);
+            $this->assertSame('3940.34', $row['cells']['net']);
+            $this->assertSame('18.50', $readRow($otherEmployee, $month)['cells']['absence_discount']);
+            $this->assertSame('32.50', $readRow($employee, $previousMonth)['cells']['absence_discount']);
+        } finally {
+            foreach ([$original, $replacement, $invalid, $otherBranch] as $path) {
+                unlink($path);
+            }
         }
     }
 

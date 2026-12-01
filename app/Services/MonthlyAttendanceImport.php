@@ -63,16 +63,29 @@ final class MonthlyAttendanceImport
             if ($legacyId !== null) {
                 DB::table('attendance_events')->where('attendance_month_id', $legacyId)->where('branch_id', $branchId)->delete();
             }
+            $this->resetPayrollAbsenceOverrides($companyId, $from, clone $days);
             (clone $days)->whereNull('edited_at')->delete();
             $days->whereNotNull('edited_at')->update(['attendance_month_id' => $monthId]);
 
             [$rows, $events] = $this->saveEvents($path, (int) $monthId, $companyId, $from, $through, $branches, $branchId);
             $this->saveDays((int) $monthId, $companyId, $from, $through, $branches, $branchId);
+            $this->resetPayrollAbsenceOverrides($companyId, $from, DB::table('attendance_days')->where('attendance_month_id', $monthId));
             DB::table('attendance_months')->where('id', $monthId)->update([
                 'through_date' => $through, 'imported_by' => $actor, 'imported_at' => now(),
                 'source_rows' => $rows, 'stored_events' => $events, 'identity_warnings' => 0,
             ]);
         });
+    }
+
+    private function resetPayrollAbsenceOverrides(int $companyId, string $monthStart, Builder $days): void
+    {
+        $openPeriods = DB::table('payroll_periods')->where([
+            'company_id' => $companyId, 'period_start' => $monthStart, 'status' => 'OPEN',
+        ])->select('id');
+        DB::table('monthly_payroll_inputs')->whereIn('period_id', $openPeriods)
+            ->whereIn('employee_id', $days->select('employee_id'))
+            ->whereRaw("jsonb_exists(inputs, 'absence_discount')")
+            ->update(['inputs' => DB::raw("inputs - 'absence_discount'")]);
     }
 
     /** @return array{int, int} */

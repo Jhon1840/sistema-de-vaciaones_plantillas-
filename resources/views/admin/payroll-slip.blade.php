@@ -80,6 +80,9 @@
                     <tr><th>{{ $label }}</th><td class="money">{{ $money($cells[$field]) }}</td><td colspan="4"></td></tr>
                 @endif
             @endforeach
+            @if (is_numeric($cells['absence_discount'] ?? null) && (float) $cells['absence_discount'] !== 0.0)
+                <tr><td colspan="3"></td><th>DESCUENTO POR FALTAS</th><td class="money">{{ $money($cells['absence_discount']) }}</td><td></td></tr>
+            @endif
             <tr><td colspan="6">&nbsp;</td></tr>
             <tr><th>TOTAL GANADO</th><td class="money">{{ $money($cells['gross']) }}</td><td></td><th>TOTAL DESCUENTOS</th><td class="money">{{ $money($cells['deductions']) }}</td><td></td></tr>
             <tr><td colspan="4"></td><th>TOTAL A PAGAR</th><td class="money net">{{ $money($cells['net']) }}</td></tr>

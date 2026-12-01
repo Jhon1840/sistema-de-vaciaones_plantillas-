@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\CommissionWorkbook;
 use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
+use App\Services\MonthlyPayrollWorkbook;
 use App\Services\PayrollImportService;
 use Filament\Forms\Components\ToggleButtons;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -162,6 +163,15 @@ class MonthlyPayrollCloseTest extends TestCase
             ->assertSet('mountedActions.0.name', 'closeMonth');
         $this->assertStringContainsString('Al confirmar, se fijarán los importes',
             (string) $component->instance()->getMountedAction()->getModalDescription());
+        $branch = DB::table('branches')->insertGetId(['company_id' => $company, 'code' => 'CBBA', 'name' => 'Cochabamba']);
+        $otherBranch = DB::table('branches')->insertGetId(['company_id' => $company, 'code' => 'LP', 'name' => 'La Paz']);
+        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'branch_id' => $branch]);
+        DB::table('employees')->where('id', $employee)->update(['identity_document' => '10009']);
+        DB::table('non_working_days')->insert([
+            ['company_id' => $company, 'branch_id' => $branch, 'calendar_date' => '2026-11-14', 'label' => 'Feriado local', 'day_type' => 'holiday', 'affects_attendance' => true],
+            ['company_id' => $company, 'branch_id' => null, 'calendar_date' => '2026-11-20', 'label' => 'Feriado general', 'day_type' => 'holiday', 'affects_attendance' => true],
+            ['company_id' => $company, 'branch_id' => $otherBranch, 'calendar_date' => '2026-11-23', 'label' => 'Feriado de otra sucursal', 'day_type' => 'holiday', 'affects_attendance' => true],
+        ]);
         $attendance = DB::table('attendance_months')->insertGetId([
             'company_id' => $company, 'month_start' => '2026-11-01', 'through_date' => '2026-11-05',
             'imported_by' => $admin->id, 'imported_at' => now(), 'source_rows' => 5, 'stored_events' => 5, 'identity_warnings' => 0,
@@ -175,16 +185,27 @@ class MonthlyPayrollCloseTest extends TestCase
         $component->call('callMountedAction')->assertSee('Asistencia hasta el 2026-11-05');
         $this->assertDatabaseCount('payroll_runs', 1);
         $updated = $payroll->preview($company, $month);
-        $this->assertSame('239.67', $updated['rows'][0]['attendance_discount']);
-        $this->assertSame('2823.41', $updated['rows'][0]['cells']['net']);
+        $this->assertSame(23, $updated['rows'][0]['attendance_workdays']);
+        $this->assertSame('312.61', $updated['rows'][0]['attendance_discount']);
+        $this->assertSame('156.30', $updated['rows'][0]['cells']['absence_discount']);
+        $this->assertSame('156.31', $updated['rows'][0]['cells']['other']);
+        $this->assertSame('2750.47', $updated['rows'][0]['cells']['net']);
         $this->assertSame(1, $updated['review']);
+        $this->assertFalse(GeneratedPayrollWorkbook::isEditable('absence_discount'));
+
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'other', '0');
+        $withOverride = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('156.30', $withOverride['absence_discount']);
+        $this->assertSame('688.22', $withOverride['deductions']);
+        $this->assertSame('2906.78', $withOverride['net']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'other', null);
 
         $component->call('mountAction', 'closeMonth', ['fingerprint' => $payroll->fingerprint($updated)]);
         $this->assertStringContainsString('Días por revisar: 1',
             (string) $component->instance()->getMountedAction()->getModalDescription());
         $component->call('callMountedAction')->assertSee('Planilla cerrada');
         $this->get('/admin/payroll')->assertOk()->assertSee('Cerrado')->assertDontSee('LIQUIDO PAGABLE');
-        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('2823.41')
+        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('DESCUENTO POR FALTAS')->assertSee('2750.47')
             ->assertSee('Generar boletas PDF')->assertDontSee('Novedades');
         $this->assertDatabaseHas('payroll_runs', ['run_version' => 2, 'status' => 'CLOSED', 'source_import_batch_id' => null]);
         $this->assertDatabaseHas('payroll_runs', ['id' => $importedRun, 'status' => 'DRAFT']);
@@ -224,11 +245,19 @@ class MonthlyPayrollCloseTest extends TestCase
                     $rows[] = $row->toArray();
                 }
             }
-            $this->assertCount(36, $rows[0]);
+            $this->assertCount(37, $rows[0]);
             $this->assertSame('CODIGO DE EMPLEADO', $rows[0][1]);
-            $this->assertSame('LIQUIDO PAGABLE', $rows[0][34]);
-            $this->assertEquals(2823.41, $rows[1][34]);
-            $this->assertEquals(2823.41, $rows[2][34]);
+            $this->assertSame('DESCUENTO POR FALTAS', $rows[0][31]);
+            $this->assertEquals(156.30, $rows[1][31]);
+            $this->assertEquals(156.30, $rows[2][31]);
+            $this->assertSame('LIQUIDO PAGABLE', $rows[0][35]);
+            $this->assertEquals(2750.47, $rows[1][35]);
+            $this->assertEquals(2750.47, $rows[2][35]);
+
+            $readBack = app(MonthlyPayrollWorkbook::class)->read($path)['rows'][0];
+            $this->assertSame('156.30', $readBack['cells']['absence_discount']);
+            $this->assertSame('156.3100', $readBack['historical']['otros_descuentos']);
+            $this->assertSame('2750.4700', $readBack['historical']['liquido_pagable']);
         } finally {
             $reader->close();
             unlink($path);

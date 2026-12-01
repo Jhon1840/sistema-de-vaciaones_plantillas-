@@ -84,7 +84,7 @@ final class MonthlyAttendanceTest extends TestCase
                 ->assertViewHas('rows', function ($rows) use ($marked): bool {
                     $row = collect($rows->items())->firstWhere('id', $marked);
 
-                    return $rows->total() === 4 && $row->late_days === 3 && $row->discount_days === 1
+                    return $rows->total() === 4 && $row->late_days === 3 && $row->discount_days === 2
                         && $row->late_minutes === 43 && $row->absent_days === 1;
                 });
 
@@ -224,7 +224,7 @@ final class MonthlyAttendanceTest extends TestCase
                     $row = $rows->items()[0];
 
                     return $rows->total() === 1250 && $rows->count() === 25
-                        && $row->late_days === 20 && $row->discount_days === 6 && $row->late_minutes === 340 && $row->absent_days === 6;
+                        && $row->late_days === 20 && $row->discount_days === 12 && $row->late_minutes === 340 && $row->absent_days === 6;
                 });
         } finally {
             unlink($path);

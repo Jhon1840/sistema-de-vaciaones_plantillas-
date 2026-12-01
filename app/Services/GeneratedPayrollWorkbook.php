@@ -25,13 +25,13 @@ final class GeneratedPayrollWorkbook
         'basic' => 'SUELDO BASICO', 'seniority_percent' => '%', 'seniority' => 'BONO ANT (B)', 'extra_hours' => 'HRS. EXT.',
         'extra_pay' => 'IMP. H. EXTRA', 'production_bonus' => 'BONO DE PROD', 'other_bonuses' => 'OTROS BONOS',
         'sunday_days' => 'No DE DIAS', 'sunday_pay' => 'DOMINICALES', 'gross' => 'TOTAL GANADO', 'afp' => 'DESCT   AFP',
-        'rc_iva' => '13%    RC-IVA', 'other' => 'OTROS DCTOS', 'advance' => 'ANTICIPO SUELDO',
+        'rc_iva' => '13%    RC-IVA', 'absence_discount' => 'DESCUENTO POR FALTAS', 'other' => 'OTROS DCTOS', 'advance' => 'ANTICIPO SUELDO',
         'deductions' => 'TOTAL DESCT', 'net' => 'LIQUIDO PAGABLE', 'notes' => 'OBS.',
     ];
 
     private const SUM_COLUMNS = [
         'tax_credit', 'worked_days', 'salary', 'paid_days', 'basic', 'seniority', 'extra_hours', 'extra_pay',
-        'production_bonus', 'other_bonuses', 'sunday_days', 'sunday_pay', 'gross', 'afp', 'rc_iva', 'other',
+        'production_bonus', 'other_bonuses', 'sunday_days', 'sunday_pay', 'gross', 'afp', 'rc_iva', 'absence_discount', 'other',
         'advance', 'deductions', 'net',
     ];
 

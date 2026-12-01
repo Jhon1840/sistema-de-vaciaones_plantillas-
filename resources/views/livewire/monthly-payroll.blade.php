@@ -144,7 +144,11 @@
                                             @endif
                                         </th>
                                     @else
-                                        <td title="{{ $key === 'other' ? $row['absence_days'] . ' faltas · ' . $row['late_days'] . ' días con atraso · ' . $row['late_discount_days'] . ' días de descuento por atraso' : '' }}">
+                                        <td title="{{ match ($key) {
+                                            'absence_discount' => isset($row['cells'][$key]) ? $row['absence_days'] . ' faltas · ' . $row['attendance_workdays'] . ' días laborables del mes' : '',
+                                            'other' => $row['late_days'] . ' días con atraso · ' . $row['late_discount_days'] . ' días de descuento por atraso',
+                                            default => '',
+                                        } }}">
                                             @include('livewire.payroll-cell-value')
                                         </td>
                                     @endif

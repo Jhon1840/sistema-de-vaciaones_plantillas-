@@ -7,7 +7,7 @@ use Brick\Math\RoundingMode;
 
 final class PayrollCalculation
 {
-    public const CALCULATED_TOTALS = ['gross', 'deductions', 'net'];
+    public const CALCULATED_TOTALS = ['gross', 'absence_discount', 'deductions', 'net'];
 
     public const BASE_DAYS = 30;
 
@@ -37,7 +37,7 @@ final class PayrollCalculation
      * @param  list<array{threshold: string, percent: string}>  $tiers
      * @return array<string, string|int>
      */
-    public function calculate(?string $salary, string $paidDays, array $inputs, string $seniorityBase, string $seniorityPercent, string $afpPercent, array $tiers, int $absenceDays, int $lateDays): array
+    public function calculate(?string $salary, string $paidDays, array $inputs, string $seniorityBase, string $seniorityPercent, string $afpPercent, array $tiers, int $absenceDays, int $lateDays, int $monthWorkdays): array
     {
         $salary = BigDecimal::of($salary ?? '0');
         $basic = isset($inputs['basic']) ? BigDecimal::of($inputs['basic'])
@@ -59,14 +59,21 @@ final class PayrollCalculation
         }
         $afp = isset($inputs['afp']) ? BigDecimal::of($inputs['afp']) : $afp->toScale(2, RoundingMode::HalfUp);
         $lateDiscountDays = intdiv($lateDays, 3);
-        $attendance = $gross->multipliedBy($absenceDays + $lateDiscountDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
-        $other = isset($inputs['other']) ? BigDecimal::of($inputs['other']) : $attendance->plus($inputs['other_deductions'] ?? '0');
-        $deductions = $afp->plus($inputs['rc_iva'] ?? '0')->plus($other)->plus($inputs['advance'] ?? '0');
+        $attendance = $monthWorkdays > 0
+            ? $gross->multipliedBy($absenceDays + $lateDiscountDays)->dividedBy($monthWorkdays, 2, RoundingMode::HalfUp)
+            : BigDecimal::of('0.00');
+        $absenceDiscount = $monthWorkdays > 0
+            ? $gross->multipliedBy($absenceDays)->dividedBy($monthWorkdays, 2, RoundingMode::HalfUp)
+            : BigDecimal::of('0.00');
+        // Keep the rounded total for attendance when displaying its components separately.
+        $other = isset($inputs['other']) ? BigDecimal::of($inputs['other'])
+            : $attendance->minus($absenceDiscount)->plus($inputs['other_deductions'] ?? '0');
+        $deductions = $afp->plus($inputs['rc_iva'] ?? '0')->plus($absenceDiscount)->plus($other)->plus($inputs['advance'] ?? '0');
         $net = (string) $gross->minus($deductions);
 
         return [
             'basic' => (string) $basic, 'seniority' => (string) $seniority, 'extra_pay' => (string) $extra,
-            'gross' => (string) $gross, 'afp' => (string) $afp, 'other' => (string) $other,
+            'gross' => (string) $gross, 'afp' => (string) $afp, 'absence_discount' => (string) $absenceDiscount, 'other' => (string) $other,
             'attendance_discount' => (string) $attendance, 'late_discount_days' => $lateDiscountDays,
             'deductions' => (string) $deductions, 'net' => $net,
         ];

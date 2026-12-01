@@ -20,6 +20,7 @@ final class MonthlyPayrollPeriod
     public function __construct(
         private MonthlyPayrollUpload $upload,
         private PayrollCalculation $calculation,
+        private PayrollAttendanceCalendar $attendanceCalendar,
         private AdminAudit $audit,
         private CommissionWorkbook $commissionWorkbook,
         private PayrollImportService $imports,
@@ -380,6 +381,8 @@ final class MonthlyPayrollPeriod
             ->where(['m.company_id' => $companyId, 'm.month_start' => $start->toDateString()])
             ->whereColumn('d.work_date', '<=', 'm.through_date')->groupBy('d.employee_id')
             ->selectRaw("d.employee_id, min(m.through_date) as through_date, count(*) filter (where d.status = 'absent') as absences,
+                case when count(distinct coalesce(d.branch_id, m.branch_id)) = 1
+                    then min(coalesce(d.branch_id, m.branch_id)) end as attendance_branch_id,
                 count(*) filter (where d.late_minutes > 0) as late,
                 count(*) filter (where d.status = 'review' or d.incomplete_punches) as review");
         $commissions = $this->currentCommissionRows($companyId, $periodId)
@@ -397,9 +400,9 @@ final class MonthlyPayrollPeriod
                 ->where('changes.period_id', $periodId))
             ->select([
                 'e.id', 'e.employee_code', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'e.nationality', 'e.date_of_birth',
-                'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.name as branch', 'j.name as position',
+                'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.id as branch_id', 'b.name as branch', 'j.name as position',
                 'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
-                'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'att.through_date',
+                'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'att.through_date', 'att.attendance_branch_id',
                 'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
                 'commission.batch_id as commission_batch_id',
             ])
@@ -411,6 +414,7 @@ final class MonthlyPayrollPeriod
             ? $this->upload->archivedAdvanceFlags($companyId, $baseline)
             : [];
         $data = $this->emptyCalculation();
+        $workdays = $this->attendanceCalendar->workdays($companyId, $start, $employees);
         foreach ($employees as $employee) {
             if ($employee->through_date !== null) {
                 $data['through'] = min($data['through'] ?? $employee->through_date, $employee->through_date);
@@ -418,7 +422,7 @@ final class MonthlyPayrollPeriod
             $data['review'] += (int) $employee->review;
             $data['missing_attendance'] += (int) ($employee->absences === null);
             $advanceFlag = $employee->employee_advance_flag ?? $employee->advance_flag ?? $flags[$employee->opening_row_number] ?? null;
-            $row = $this->row($employee, $start, count($data['rows']) + 1, $advanceFlag);
+            $row = $this->row($employee, $start, count($data['rows']) + 1, $advanceFlag, $workdays[$employee->id]);
             $data['pending'] += (int) ($row['issues'] !== []);
             $data['rows'][] = $row;
         }
@@ -427,7 +431,7 @@ final class MonthlyPayrollPeriod
     }
 
     /** @return array<string, mixed> */
-    private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag): array
+    private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag, int $monthWorkdays): array
     {
         $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
         $inputs = array_diff_key(
@@ -480,7 +484,7 @@ final class MonthlyPayrollPeriod
         $afpPercent = $profile['afp_percent'] ?? PayrollCalculation::DEFAULT_AFP_PERCENT;
         $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance], $profile['seniority_base'] ?? '0',
             $inputs['seniority_percent'] ?? $profile['seniority_percent'] ?? '0', $afpPercent, $profile['afp_tiers'] ?? PayrollCalculation::DEFAULT_AFP_TIERS,
-            (int) $employee->absences, (int) $employee->late);
+            (int) $employee->absences, (int) $employee->late, $monthWorkdays);
 
         return [
             'employee_id' => (int) $employee->id, 'profile' => $profile, 'inputs' => $inputs, 'afp_percent' => $afpPercent,
@@ -488,6 +492,7 @@ final class MonthlyPayrollPeriod
             'issues' => $issues, 'default_days' => $defaultDays, 'absence_days' => (int) $employee->absences,
             'late_days' => (int) $employee->late, 'late_discount_days' => $amounts['late_discount_days'],
             'attendance_discount' => $amounts['attendance_discount'], 'attendance_review' => (int) $employee->review,
+            'attendance_workdays' => $monthWorkdays,
             'cells' => array_replace([
                 'number' => $number, 'code' => $employee->employee_code, 'branch' => $employee->branch ?? ($opening['branch'] ?? null),
                 'advance_flag' => $advanceFlag,

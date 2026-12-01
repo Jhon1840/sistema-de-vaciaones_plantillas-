@@ -29,7 +29,7 @@
         @if ($month)
             <p class="workforce-muted">
                 Último corte al {{ $month->through_date }} · {{ number_format($month->source_rows) }} filas leídas en las cargas vigentes y {{ number_format($month->stored_events) }} marcaciones únicas de {{ number_format($employeesWithEvents) }} empleados hasta el corte.
-                Cada 3 días con tardanza generan 1 día de descuento.
+                Cada falta y cada grupo de 3 días con tardanza suman 1 día de descuento.
             </p>
             @if ($month->identity_warnings)
                 <p class="workforce-notice" role="status">Esta importación se hizo con la regla anterior. Volver a cargar el Excel original con el mismo corte recalcula las observaciones por código y conserva las correcciones manuales.</p>

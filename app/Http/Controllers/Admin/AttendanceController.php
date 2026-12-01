@@ -52,7 +52,8 @@ final class AttendanceController extends Controller
                 ->selectRaw("
                     d.employee_id, string_agg(distinct b.name, ', ' order by b.name) as branches,
                     count(*) filter (where d.late_minutes > 0) as late_days,
-                    (count(*) filter (where d.late_minutes > 0)) / 3 as discount_days,
+                    count(*) filter (where d.status = 'absent')
+                        + (count(*) filter (where d.late_minutes > 0)) / 3 as discount_days,
                     count(*) filter (where d.status = 'absent') as absent_days,
                     sum(d.late_minutes) as late_minutes,
                     count(*) filter (where d.early_minutes > 0) as early_days,

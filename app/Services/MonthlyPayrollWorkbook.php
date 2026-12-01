@@ -35,6 +35,8 @@ final class MonthlyPayrollWorkbook
         31 => 'anticipo_sueldo', 32 => 'total_descuentos', 33 => 'liquido_pagable',
     ];
 
+    private const ABSENCE_DISCOUNT_COLUMN = 31;
+
     /** @return array{sheet: string, rows: list<array{row_number: int, employee_code?: string, advance_flag?: string|null, branch: string, ci: string, full_name: string, hire_date: string, nationality: ?string, date_of_birth: ?string, historical: array<string, string|null>, cells?: array<string, string>}>} */
     public function read(string $path): array
     {
@@ -50,6 +52,7 @@ final class MonthlyPayrollWorkbook
                 $legacySheet = mb_strtoupper(trim($sheet->getName())) === 'PLANILLA TOTAL';
                 $offset = null;
                 $hasAdvanceFlag = false;
+                $hasAbsenceDiscount = false;
                 $hasNationality = $hasBirthDate = false;
                 $rows = [];
                 $seen = [];
@@ -58,6 +61,8 @@ final class MonthlyPayrollWorkbook
                     if ($offset === null) {
                         $offset = $this->headerOffset($cells, $legacySheet);
                         $hasAdvanceFlag = $offset === 1 && mb_strtoupper($this->text($cells[2] ?? null)) === 'ANTICIPO';
+                        $hasAbsenceDiscount = $offset === 1 && mb_strtoupper($this->text($cells[self::ABSENCE_DISCOUNT_COLUMN] ?? null))
+                            === GeneratedPayrollWorkbook::COLUMNS['absence_discount'];
                         $hasNationality = $offset !== null && mb_strtoupper($this->text($cells[8 + $offset] ?? null)) === 'NAC.';
                         $hasBirthDate = $offset !== null && mb_strtoupper($this->text($cells[9 + $offset] ?? null)) === 'FECHA DE NACIM.';
 
@@ -89,7 +94,8 @@ final class MonthlyPayrollWorkbook
                     $seen[$identity] = $number;
                     $historical = [];
                     foreach (self::AMOUNTS as $column => $field) {
-                        $cell = $row->getCellAtIndex($column + $offset);
+                        $index = $column + $offset;
+                        $cell = $row->getCellAtIndex($index + (int) ($hasAbsenceDiscount && $index >= self::ABSENCE_DISCOUNT_COLUMN));
                         $amount = $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell?->getValue();
                         if ($cell instanceof FormulaCell && $amount === null) {
                             $this->fail("Fila {$number}: hay una fórmula sin resultado guardado. Abra y guarde el archivo en Excel antes de importarlo.");
@@ -117,7 +123,7 @@ final class MonthlyPayrollWorkbook
                         'nationality' => $nationality === '' ? null : $nationality, 'date_of_birth' => $birthDate,
                         ...($code === null ? [] : ['employee_code' => $code]),
                         ...($hasAdvanceFlag ? ['advance_flag' => $advanceFlag === '' ? null : $advanceFlag] : []),
-                        ...($hasAdvanceFlag ? ['cells' => $this->openingCells($row, $options->SHOULD_USE_1904_DATES)] : []),
+                        ...($hasAdvanceFlag ? ['cells' => $this->openingCells($row, $options->SHOULD_USE_1904_DATES, $hasAbsenceDiscount)] : []),
                     ];
                 }
 
@@ -146,10 +152,14 @@ final class MonthlyPayrollWorkbook
     }
 
     /** @return array<string, string> */
-    private function openingCells(Row $row, bool $uses1904Dates): array
+    private function openingCells(Row $row, bool $uses1904Dates, bool $hasAbsenceDiscount): array
     {
         $cells = [];
-        foreach (array_keys(GeneratedPayrollWorkbook::COLUMNS) as $index => $key) {
+        $columns = GeneratedPayrollWorkbook::COLUMNS;
+        if (! $hasAbsenceDiscount) {
+            unset($columns['absence_discount']);
+        }
+        foreach (array_keys($columns) as $index => $key) {
             $cell = $row->getCellAtIndex($index);
             $value = $cell instanceof FormulaCell ? $cell->getComputedValue() : $cell?->getValue();
             $type = GeneratedPayrollWorkbook::cellInputType($key);

@@ -207,6 +207,12 @@ class MonthlyPayrollUploadTest extends TestCase
         DB::table('payroll_runs')->where('id', $run)->update(['status' => 'CLOSED']);
         DB::table('payroll_periods')->where('month', 1)->update(['status' => 'CLOSED']);
         $this->get('/admin/payroll/month/2026-01')->assertRedirect(route('admin.payroll.show', $run));
+        $this->get("/admin/payroll/{$run}?branch=otra")->assertOk()->assertSee('Generar boletas PDF');
+        $slips = route('admin.payroll.slips', $run);
+        $this->post($slips, ['scope' => 'all'])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        DB::table('payroll_items')->where('run_id', $run)->update(['historical_snapshot_json' => '{}']);
+        DB::table('import_rows')->where('employee_id', $employee)->update(['row_data_json' => '{}']);
+        $this->post($slips, ['scope' => 'all'])->assertSessionHasErrors('employees', null, 'payroll_slips');
 
         $viewer = User::factory()->create();
         $role = DB::table('roles')->insertGetId(['key' => 'payroll-reader', 'name' => 'Consulta de planillas']);
@@ -214,6 +220,7 @@ class MonthlyPayrollUploadTest extends TestCase
         DB::table('role_user')->insert(['role_id' => $role, 'user_id' => $viewer->id]);
         $this->actingAs($viewer)->get('/admin/payroll')->assertOk()->assertDontSee(route('admin.payroll.show', $run));
         $this->get("/admin/payroll/{$run}")->assertForbidden();
+        $this->post($slips, ['scope' => 'all'])->assertForbidden();
     }
 
     private function workbook(string $branch, ?string $secondCi = null, ?string $employeeCode = null): UploadedFile
@@ -235,7 +242,7 @@ class MonthlyPayrollUploadTest extends TestCase
                 $writer->addRow(Row::fromValues($header));
                 $row = array_replace(array_fill(0, 36, ''), [
                     0 => 1, 1 => $employeeCode, 2 => 'QUINCENAL', 3 => $branch, 4 => 'PAYROLL-CI', 8 => 'DEMO ANA',
-                    14 => 43864, 32 => 7.50, 34 => 10.25, 35 => 'Nota <privada>',
+                    14 => 43864, 28 => 17.75, 32 => 7.50, 33 => 7.50, 34 => 10.25, 35 => 'Nota <privada>',
                 ]);
                 $writer->addRow(Row::fromValues($row));
                 $writer->addRow(Row::fromValues(['TOTALES']));

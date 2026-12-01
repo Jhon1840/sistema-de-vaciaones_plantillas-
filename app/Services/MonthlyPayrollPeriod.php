@@ -73,6 +73,7 @@ final class MonthlyPayrollPeriod
         $now = CarbonImmutable::now(self::ZONE);
         $status = $this->status($start, $now, $period?->status, $this->upload->openingBatch($companyId) !== null);
         $data = $this->emptyCalculation();
+        $run = null;
         if ($status === 'open') {
             $data = $this->calculate($companyId, $start, $period?->id);
         }
@@ -89,6 +90,7 @@ final class MonthlyPayrollPeriod
         }
 
         return $data + [
+            'closed_run_id' => $run?->id,
             'status' => $status,
             'closed_at' => $period?->closed_at,
             'closed_by' => $period?->closed_by_user_id === null ? null : DB::table('users')->where('id', $period->closed_by_user_id)->value('name'),

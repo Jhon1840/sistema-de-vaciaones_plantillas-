@@ -9,6 +9,7 @@ use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use App\Services\PayrollExcelOpeningView;
+use App\Services\PayrollSlip;
 use App\Services\PayrollWorkbookPreview;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
@@ -81,7 +82,28 @@ final class MonthlyPayrollController extends Controller
         return $workbook->download($month, $preview['rows']);
     }
 
-    public function show(Request $request, int $run, OperatingCompany $company, PayrollWorkbookPreview $preview): Response
+    public function slips(Request $request, int $run, OperatingCompany $company, PayrollSlip $slips): Response
+    {
+        $closed = $slips->closedRun($company->id(), $run);
+        abort_if($closed === null, 404);
+
+        $input = $request->validateWithBag('payroll_slips', [
+            'scope' => ['required', 'in:selected,all'],
+            'employees' => ['exclude_unless:scope,selected', 'required', 'array', 'min:1'],
+            'employees.*' => ['integer', 'distinct', 'min:1'],
+        ], ['employees.required' => 'Selecciona al menos un empleado.']);
+
+        $pdf = $slips->render($closed, $input['scope'] === 'all', array_map('intval', $input['employees'] ?? []));
+        $name = sprintf('boletas-%04d-%02d.pdf', $closed->year, $closed->month);
+
+        return response($pdf, 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'inline; filename="'.$name.'"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function show(Request $request, int $run, OperatingCompany $company, PayrollWorkbookPreview $preview, PayrollSlip $slips): Response
     {
         $record = $this->sourceWorkbook($run, $company);
         $input = $request->validate([
@@ -117,6 +139,7 @@ final class MonthlyPayrollController extends Controller
             'sheets' => $data['sheets'], 'columns' => $data['columns'], 'rows' => $rows,
             'branches' => $data['branches'], 'branch' => $branch,
             'advanceOptions' => $data['advanceOptions'], 'advance' => $advance?->value,
+            'slipRows' => $slips->closedRun($company->id(), $run) ? $slips->rows($run) : [],
         ], 200, ['Cache-Control' => 'private, no-store']);
     }
 

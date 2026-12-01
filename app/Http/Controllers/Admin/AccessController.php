@@ -19,13 +19,17 @@ final class AccessController extends Controller
     public function index(): View
     {
         $grants = DB::table('role_permissions')->orderBy('permission')->get()->groupBy('role_id');
-        $roles = DB::table('roles')->orderBy('name')->get()->map(
+        $roles = DB::table('roles')->orderByRaw('case when key = ? then 0 else 1 end', [AdminAccess::ADMIN])->orderBy('name')->get()->map(
             fn ($role) => [...(array) $role, 'permissions' => $grants->get($role->id, collect())->pluck('permission')],
         );
 
         return view('admin.access', [
             'roles' => $roles,
-            'permissions' => array_diff_key(AdminAccess::LABELS, ['access.manage' => true]),
+            'permissionGroups' => collect(AdminAccess::LABELS)->groupBy(fn ($label, $key) => Str::before($key, '.'), preserveKeys: true),
+            'moduleLabels' => [
+                'employees' => 'Empleados', 'vacations' => 'Vacaciones', 'leave' => 'Licencias',
+                'attendance' => 'Asistencia', 'payroll' => 'Planillas', 'access' => 'Accesos',
+            ],
         ]);
     }
 

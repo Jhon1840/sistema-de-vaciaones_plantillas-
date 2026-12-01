@@ -43,6 +43,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::get('payroll/month/{month}/report', [MonthlyPayrollController::class, 'monthReport'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->can('payroll.report')->name('payroll.month.report');
     Route::get('payroll/{run}', [MonthlyPayrollController::class, 'show'])->whereNumber('run')->can('payroll.view')->can('payroll.report')->name('payroll.show');
+    Route::post('payroll/{run}/slips', [MonthlyPayrollController::class, 'slips'])->whereNumber('run')->can('payroll.view')->can('payroll.report')->name('payroll.slips');
     Route::get('payroll/{run}/report', [MonthlyPayrollController::class, 'report'])->whereNumber('run')->can('payroll.report')->name('payroll.report');
     Route::middleware('can:employees.import')->group(function () {
         Route::get('employees/import', [EmployeeImportController::class, 'index'])->name('employees.import');

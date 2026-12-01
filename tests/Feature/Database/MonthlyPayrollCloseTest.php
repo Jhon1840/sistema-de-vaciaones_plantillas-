@@ -184,7 +184,8 @@ class MonthlyPayrollCloseTest extends TestCase
             (string) $component->instance()->getMountedAction()->getModalDescription());
         $component->call('callMountedAction')->assertSee('Planilla cerrada');
         $this->get('/admin/payroll')->assertOk()->assertSee('Cerrado')->assertDontSee('LIQUIDO PAGABLE');
-        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('2823.41')->assertDontSee('Novedades');
+        $this->get('/admin/payroll/month/2026-11')->assertOk()->assertSee('2823.41')
+            ->assertSee('Generar boletas PDF')->assertDontSee('Novedades');
         $this->assertDatabaseHas('payroll_runs', ['run_version' => 2, 'status' => 'CLOSED', 'source_import_batch_id' => null]);
         $this->assertDatabaseHas('payroll_runs', ['id' => $importedRun, 'status' => 'DRAFT']);
         $this->assertDatabaseHas('payroll_periods', ['status' => 'CLOSED', 'closed_by_user_id' => $admin->id]);
@@ -198,6 +199,17 @@ class MonthlyPayrollCloseTest extends TestCase
         DB::table('attendance_days')->where('employee_id', $employee)->update(['status' => 'present', 'late_minutes' => 0]);
         DB::table('employees')->where('id', $employee)->update(['first_name' => 'Cambio posterior']);
         $this->assertSame($closedRows, $payroll->preview($company, $month)['rows']);
+
+        $route = route('admin.payroll.slips', $payroll->preview($company, $month)['closed_run_id']);
+        foreach ([['scope' => 'selected', 'employees' => [$employee]], ['scope' => 'all']] as $selection) {
+            $pdf = $this->post($route, $selection)->assertOk()->assertHeader('Content-Type', 'application/pdf')
+                ->assertHeader('Cache-Control', 'no-store, private')->getContent();
+            $this->assertStringStartsWith('%PDF-', $pdf);
+            $this->assertSame(1, preg_match_all('~\/Type\s*\/Page\b~', $pdf));
+        }
+        $this->post($route, ['scope' => 'selected', 'employees' => [PHP_INT_MAX]])
+            ->assertSessionHasErrors('employees', null, 'payroll_slips');
+        $this->post(route('admin.payroll.slips', $importedRun), ['scope' => 'all'])->assertNotFound();
 
         $download = $this->get('/admin/payroll/month/2026-11/report')->assertOk()->assertDownload('planilla-2026-11.xlsx');
         $response = $download->baseResponse;

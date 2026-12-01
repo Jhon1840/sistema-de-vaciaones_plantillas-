@@ -8,6 +8,9 @@
                 <h1>{{ $period }} · Versión {{ $record->run_version }}</h1>
             </div>
             <div class="workforce-actions">
+                @if ($slipRows)
+                    <x-workforce.payroll-slips :run="$run" :rows="$slipRows" />
+                @endif
                 <x-filament::button tag="a" color="gray" :href="route('admin.payroll.report', $run)">
                     Descargar original
                 </x-filament::button>

@@ -13,6 +13,9 @@
         </div>
         <div class="workforce-actions">
             @can('payroll.report')
+                @if ($preview['closed_run_id'] && $preview['rows'])
+                    <x-workforce.payroll-slips :run="$preview['closed_run_id']" :rows="$preview['rows']" />
+                @endif
                 @if ($preview['rows'])
                     <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.report', $month)" icon="heroicon-o-arrow-down-tray">
                         {{ $filtered ? 'Descargar Excel completo' : 'Descargar Excel' }}

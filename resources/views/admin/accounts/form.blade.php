@@ -37,7 +37,7 @@
             @if ($account === null)
                 <x-workforce.select label="Rol" name="roles[]" :options="$roles" :selected="is_numeric(old('roles.0')) ? old('roles.0') : null"
                     placeholder="Seleccionar rol" required />
-                <p class="workforce-muted">El rol determina los módulos que verá esta cuenta al iniciar sesión. Solo el Administrador del sistema puede gestionar cuentas y roles.</p>
+                <p class="workforce-muted">Superadministrador da acceso a todos los módulos y permite gestionar cuentas y roles.</p>
             @else
                 <input type="hidden" name="roles_present" value="1">
                 <fieldset class="workforce-checks">
@@ -46,6 +46,7 @@
                         <label><x-filament::input.checkbox name="roles[]" :value="$id" :checked="in_array($id, (array) old('roles', $assignedRoles))" /> {{ $name }}</label>
                     @endforeach
                 </fieldset>
+                <p class="workforce-muted">Los permisos de los roles seleccionados se combinan. Superadministrador da acceso completo.</p>
             @endif
 
             <div class="workforce-actions">

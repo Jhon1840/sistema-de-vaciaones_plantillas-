@@ -45,7 +45,7 @@ class UserAccountTest extends TestCase
         $this->get(route('dashboard'))->assertRedirect('/admin');
         $this->get('/admin')->assertOk()->assertSee(route('admin.employees.index'))->assertDontSee(route('admin.accounts.index'));
         $this->get(route('admin.accounts.index'))->assertForbidden()
-            ->assertSee('Administrador del sistema')->assertSee('Volver al inicio');
+            ->assertSee('Superadministrador')->assertSee('Volver al inicio');
         $this->getJson(route('admin.accounts.index'))->assertForbidden()->assertJsonStructure(['message']);
         $this->delete(route('admin.accounts.destroy', $admin))->assertForbidden();
 

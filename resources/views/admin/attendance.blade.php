@@ -4,13 +4,14 @@
             <form method="post" action="{{ route('admin.attendance.store') }}" enctype="multipart/form-data" class="workforce-stack">
                 @csrf
                 <div class="workforce-grid">
+                    <x-workforce.select label="Sucursal" name="import_branch" :options="$branches" :selected="old('import_branch', $filters['branch'] ?? null)" placeholder="Selecciona la sucursal" required />
                     <x-workforce.input label="Mes de las marcaciones" name="period" type="month" :value="old('period', $period)" required />
                     <x-workforce.input label="Fecha de corte (opcional)" name="through" type="date" :value="old('through')" />
                     <x-workforce.input label="Archivo Excel" name="file" type="file" accept=".xlsx" required />
                 </div>
                 <p class="workforce-muted">Por defecto se calcula hasta el fin del mes o hasta ayer si el mes sigue en curso.</p>
                 <label class="workforce-field">
-                    <span><x-filament::input.checkbox name="confirmed" value="1" required /> El archivo cubre a todo el personal hasta el corte. Los días laborables sin marcas se registrarán como faltas. Al volver a importar, se conservarán las correcciones manuales.</span>
+                    <span><x-filament::input.checkbox name="confirmed" value="1" required /> El archivo cubre a todo el personal de la sucursal hasta el corte. Los días laborables sin marcas se registrarán como faltas. Al volver a importar, se conservarán las correcciones manuales.</span>
                 </label>
                 <div><x-filament::button type="submit" icon="heroicon-o-arrow-up-tray">Importar Excel</x-filament::button></div>
             </form>
@@ -27,7 +28,7 @@
         </form>
         @if ($month)
             <p class="workforce-muted">
-                Corte al {{ $month->through_date }} · {{ number_format($month->source_rows) }} filas leídas y {{ number_format($month->stored_events) }} marcaciones únicas de {{ number_format($employeesWithEvents) }} empleados hasta el corte.
+                Último corte al {{ $month->through_date }} · {{ number_format($month->source_rows) }} filas leídas en las cargas vigentes y {{ number_format($month->stored_events) }} marcaciones únicas de {{ number_format($employeesWithEvents) }} empleados hasta el corte.
                 Cada 3 días con tardanza generan 1 día de descuento.
             </p>
             @if ($month->identity_warnings)

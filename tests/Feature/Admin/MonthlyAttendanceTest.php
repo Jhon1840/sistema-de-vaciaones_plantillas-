@@ -61,10 +61,8 @@ final class MonthlyAttendanceTest extends TestCase
         $path = $this->workbook($punches);
         try {
             $this->actingAs(User::factory()->create(['active' => true]))->get('/admin/attendance')->assertForbidden();
-            $this->actingAs($admin)->post('/admin/attendance', [
-                'period' => '2026-08', 'through' => '2026-08-10', 'confirmed' => '1',
-                'file' => new UploadedFile($path, 'marcaciones.xlsx', test: true),
-            ])->assertSessionHasNoErrors()->assertRedirect(route('admin.attendance.index', ['period' => '2026-08']));
+            $this->actingAs($admin);
+            app(MonthlyAttendanceImport::class)->import($path, $company, $admin->id, '2026-08', '2026-08-10');
 
             $this->assertDatabaseHas('attendance_months', ['source_rows' => 18, 'stored_events' => 17, 'identity_warnings' => 0]);
             $this->assertDay($marked, '2026-08-03', ['status' => 'present', 'branch_id' => $santa, 'late_minutes' => 0, 'early_minutes' => 8]);
@@ -141,7 +139,7 @@ final class MonthlyAttendanceTest extends TestCase
         try {
             app(MonthlyAttendanceImport::class)->import($valid, $company, $admin->id, '2026-08', null);
             $this->actingAs($admin)->post('/admin/attendance', [
-                'period' => '2026-08', 'confirmed' => '1', 'file' => new UploadedFile($invalid, 'marcaciones.xlsx', test: true),
+                'period' => '2026-08', 'import_branch' => $branch, 'confirmed' => '1', 'file' => new UploadedFile($invalid, 'marcaciones.xlsx', test: true),
             ])->assertSessionHasErrors(['file' => 'Fila 3: el código de empleado missing (ID_codEMP) no está registrado en la empresa.']);
             $this->assertDatabaseCount('attendance_events', 1);
             $this->assertDatabaseHas('attendance_events', ['occurred_at' => '2026-08-03 08:11:00']);
@@ -149,6 +147,49 @@ final class MonthlyAttendanceTest extends TestCase
         } finally {
             unlink($valid);
             unlink($invalid);
+        }
+    }
+
+    public function test_branch_uploads_keep_other_branches_and_their_cutoff(): void
+    {
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 24));
+        [$company, $santa, $paz] = $this->calendar();
+        $first = $this->employee($company, $santa, '1');
+        $second = $this->employee($company, $paz, '2');
+        $this->actingAs($this->administrativeUser());
+        $santaFile = $this->workbook([['1', 'SCZ', '03/08/2026 08:11', 'M/Ent']]);
+        $pazFile = $this->workbook([['2', 'La Paz', '05/08/2026 08:10', 'M/Ent']]);
+        $conflictFile = $this->workbook([['1', 'La Paz', '03/08/2026 08:20', 'M/Ent']]);
+        try {
+            foreach ([[$santa, $santaFile, '03'], [$paz, $pazFile, '05'], [$santa, $santaFile, '03']] as [$branch, $path, $day]) {
+                $this->post('/admin/attendance', [
+                    'period' => '2026-08', 'import_branch' => $branch, 'through' => '2026-08-'.$day,
+                    'confirmed' => '1', 'file' => new UploadedFile($path, 'marcaciones.xlsx', test: true),
+                ])->assertSessionHasNoErrors();
+            }
+            $this->post('/admin/attendance', [
+                'period' => '2026-08', 'import_branch' => $paz, 'confirmed' => '1',
+                'file' => new UploadedFile($santaFile, 'marcaciones.xlsx', test: true),
+            ])->assertSessionHasErrors(['file' => 'Fila 2: la marcación corresponde a otra sucursal.']);
+            $this->post('/admin/attendance', [
+                'period' => '2026-08', 'import_branch' => $paz, 'confirmed' => '1',
+                'file' => new UploadedFile($conflictFile, 'marcaciones.xlsx', test: true),
+            ])->assertSessionHasErrors([
+                'file' => 'Un empleado con marcas el 2026-08-03 ya tiene una jornada registrada en otra carga de asistencia.',
+            ]);
+
+            $this->assertDatabaseCount('attendance_months', 2);
+            $this->assertDatabaseCount('attendance_events', 2);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $first, 'branch_id' => $santa, 'occurred_at' => '2026-08-03 08:11:00']);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $second, 'branch_id' => $paz, 'occurred_at' => '2026-08-05 08:10:00']);
+            $this->assertDatabaseHas('attendance_months', ['branch_id' => $paz, 'through_date' => '2026-08-05']);
+            $this->assertDatabaseMissing('attendance_days', ['employee_id' => $first, 'work_date' => '2026-08-05']);
+            $this->assertDay($second, '2026-08-05', ['branch_id' => $paz, 'status' => 'review']);
+            $this->get('/admin/attendance?period=2026-08')->assertOk();
+        } finally {
+            unlink($santaFile);
+            unlink($pazFile);
+            unlink($conflictFile);
         }
     }
 

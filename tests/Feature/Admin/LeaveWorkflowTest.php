@@ -12,7 +12,7 @@ class LeaveWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_talent_human_registers_approved_vacation_and_can_restore_the_balance_once(): void
+    public function test_custom_role_with_permissions_can_register_and_cancel_an_approved_vacation(): void
     {
         $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 24));
         [$actor, $approver, $payload] = $this->fixture();
@@ -20,7 +20,14 @@ class LeaveWorkflowTest extends TestCase
             'employee_id' => $payload['employee_id'], 'entry_date' => '2026-01-01', 'recorded_at' => now(),
             'entry_type' => 'adjustment', 'delta_days' => '0.50', 'source_key' => 'test-opening',
         ]);
-        $this->actingAs($actor)->get('/admin/leave')->assertDontSee('Nueva solicitud');
+        $viewer = User::factory()->create(['active' => true]);
+        $role = DB::table('roles')->insertGetId(['key' => 'leave-viewer', 'name' => 'Consulta de licencias']);
+        DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => 'leave.view']);
+        DB::table('role_user')->insert(['user_id' => $viewer->id, 'role_id' => $role]);
+        $this->actingAs($viewer)->get('/admin/leave')->assertOk()->assertDontSee('Nueva solicitud');
+        $this->get('/admin/leave/create')->assertForbidden();
+        $this->actingAs($approver)->get('/admin/leave')->assertOk()->assertSee('Nueva solicitud');
+        $this->actingAs($viewer);
         $this->post('/admin/leave', $payload)->assertForbidden();
         $this->actingAs($approver)->get('/admin/leave/create')->assertOk()
             ->assertSee('Autorizador')->assertSee($approver->name)->assertSee('Registrar y aprobar');
@@ -130,7 +137,7 @@ class LeaveWorkflowTest extends TestCase
         $before = (array) $record;
         $url = route('admin.leave.decide', $record->id);
         DB::table('users')->where('id', $approver->id)->update(['active' => false]);
-        $this->post($url, ['state' => 'approved'])->assertForbidden();
+        $this->actingAs($approver->fresh())->post($url, ['state' => 'approved'])->assertForbidden();
         $this->assertSame($before, (array) DB::table('leave_requests')->sole());
         $this->assertDatabaseCount('vacation_ledger', 0);
         DB::table('users')->where('id', $approver->id)->update(['active' => true]);
@@ -145,10 +152,11 @@ class LeaveWorkflowTest extends TestCase
         [, $approver, $payload] = $this->fixture();
         $this->assertSame(5, DB::table('leave_request_types')->count());
         $this->assertSame(22, DB::table('leave_reasons')->count());
-        $hash = $approver->password;
-        config(['workforce.talent_email' => $approver->email, 'workforce.talent_password' => 'Changed-password-987']);
+        $seedUser = User::factory()->create(['active' => true]);
+        $hash = $seedUser->password;
+        config(['workforce.talent_email' => $seedUser->email, 'workforce.talent_password' => 'Changed-password-987']);
         $this->seed(LeaveModuleSeeder::class);
-        $this->assertSame($hash, $approver->fresh()->password);
+        $this->assertSame($hash, $seedUser->fresh()->password);
         $this->assertSame(['employees.view', 'leave.create', 'leave.decide', 'leave.view'], DB::table('role_permissions')->where('role_id', DB::table('roles')->where('key', 'talent-human')->value('id'))->orderBy('permission')->pluck('permission')->all());
         DB::table('vacation_ledger')->insert(['employee_id' => $payload['employee_id'], 'entry_date' => '2026-01-01', 'recorded_at' => now(), 'entry_type' => 'adjustment', 'delta_days' => '2.00', 'source_key' => 'own-opening']);
         $this->actingAs($approver)->post('/admin/leave', $payload)->assertSessionHasNoErrors();
@@ -216,7 +224,11 @@ class LeaveWorkflowTest extends TestCase
         DB::table('employee_profiles')->insert(['employee_id' => $employee, 'full_name' => 'Ana Paz', 'branch_id' => $branch]);
         $this->seed(LeaveModuleSeeder::class);
         $approver = User::factory()->create(['active' => true]);
-        DB::table('role_user')->insert(['user_id' => $approver->id, 'role_id' => DB::table('roles')->where('key', 'talent-human')->value('id')]);
+        $role = DB::table('roles')->insertGetId(['key' => 'leave-operator', 'name' => 'Operador de licencias']);
+        foreach (['leave.view', 'leave.create', 'leave.decide'] as $permission) {
+            DB::table('role_permissions')->insert(['role_id' => $role, 'permission' => $permission]);
+        }
+        DB::table('role_user')->insert(['user_id' => $approver->id, 'role_id' => $role]);
         $type = DB::table('leave_request_types')->where('code', 'vacation')->value('id');
 
         return [$this->administrativeUser(), $approver, [

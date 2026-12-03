@@ -14,7 +14,6 @@ use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\FileUpload;
-use Filament\Forms\Components\Repeater;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
@@ -187,6 +186,9 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             if ($key === 'other_bonuses') {
                 $field->helperText('Si el empleado figura en el Excel de comisiones vigente, se muestra el importe del archivo.');
             }
+            if ($key === 'advance') {
+                $field->helperText('Al guardar un importe, también se actualiza el anticipo habitual en la ficha del empleado.');
+            }
             $fields[] = $field;
         }
         $fields[] = Textarea::make('notes')->label('Observaciones')->maxLength(500)->columnSpanFull();
@@ -198,7 +200,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             ->fillForm(fn (array $arguments): array => $this->row($arguments)['inputs'])
             ->modalSubmitActionLabel('Guardar novedades')
             ->action(function (array $arguments, array $data): void {
-                $this->save('inputs', $arguments, $data);
+                $this->saveInputs($arguments, $data);
             });
     }
 
@@ -256,9 +258,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 $row = $this->row($arguments);
                 $field = $this->cellField($arguments);
                 $current = $row['cells'][$field] ?? '—';
-                $rate = $field === 'afp' ? ' Tasa base aplicada para el cálculo automático: '.$row['afp_percent'].' %.' : '';
-
-                $description = $row['cells']['name'].' · Valor actual '.$current.'.'.$rate;
+                $description = $row['cells']['name'].' · Valor actual '.$current.'.';
 
                 if ($field === 'absence_discount') {
                     return $description.' Deja el campo vacío para aplicar el cálculo automático. Una nueva carga de asistencia reemplazará este ajuste.';
@@ -266,6 +266,9 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
 
                 if ($field === 'other_bonuses' && ($row['commission_amount'] ?? null) !== null) {
                     return $description.' Importe del Excel vigente: '.$row['commission_amount'].'. Deja el campo vacío para recuperar ese importe.';
+                }
+                if ($field === 'advance') {
+                    return $description.' Al guardar un importe, también se actualiza el anticipo habitual en la ficha del empleado. Deja el campo vacío para usar el importe de la ficha.';
                 }
 
                 return $field === 'advance_flag' ? $description : $description.' Deja el campo vacío para recuperar el valor automático o de la ficha.';
@@ -294,7 +297,6 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             })
             ->modalSubmitActionLabel('Guardar celda')
             ->extraModalFooterActions(fn (array $arguments): array => match ($this->cellField($arguments)) {
-                'afp', 'seniority', 'seniority_percent' => [$this->editProfileAction()->color('gray')->arguments(['employee' => $arguments['employee']])],
                 'other' => [$this->editInputsAction()->color('gray')->arguments(['employee' => $arguments['employee']])],
                 default => [],
             })
@@ -311,32 +313,6 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 }
 
                 Notification::make()->success()->title('Celda guardada.')->send();
-            });
-    }
-
-    public function editProfileAction(): Action
-    {
-        return Action::make('editProfile')->label('Configurar antigüedad y AFP')->authorize('payroll.edit')
-            ->modalHeading(fn (array $arguments): string => 'Parámetros de '.$this->row($arguments)['cells']['name'])
-            ->modalDescription('El Excel usa bases de antigüedad de Bs 3.300 y Bs 2.500. Confirma la base, el porcentaje y el perfil AFP del empleado. Ingresa los porcentajes como 12.71 para 12,71 %. Registra 0 % de antigüedad cuando no corresponda el bono.')
-            ->schema([Grid::make(2)->schema([
-                $this->decimalField('seniority_base', 'Base de antigüedad (Bs)', 999999999.99)->required(),
-                $this->decimalField('seniority_percent', 'Antigüedad (%)', 100, 4)->required(),
-                $this->decimalField('afp_percent', 'AFP base (%)', 100, 4)->required(),
-                Repeater::make('afp_tiers')->label('Tramos adicionales AFP')->defaultItems(0)->maxItems(3)->reorderable(false)
-                    ->addActionLabel('Agregar tramo')->columns(2)->columnSpanFull()
-                    ->schema([
-                        $this->decimalField('threshold', 'Desde (Bs)', 999999999999.99)->distinct()->required(),
-                        $this->decimalField('percent', 'Tasa sobre el excedente (%)', 100, 4)->minValue(0.0001)->required(),
-                    ]),
-            ])])
-            ->fillForm(fn (array $arguments): array => $this->row($arguments)['profile'] ?? [
-                'afp_percent' => PayrollCalculation::DEFAULT_AFP_PERCENT,
-                'afp_tiers' => PayrollCalculation::DEFAULT_AFP_TIERS,
-            ])
-            ->modalSubmitActionLabel('Guardar parámetros')
-            ->action(function (array $arguments, array $data): void {
-                $this->save('profile', $arguments, $data);
             });
     }
 
@@ -434,17 +410,17 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
         abort(404);
     }
 
-    private function decimalField(string $key, string $label, float $max, int $precision = 2): TextInput
+    private function decimalField(string $key, string $label, float $max): TextInput
     {
         return TextInput::make($key)->label($label)->type('number')->inputMode('decimal')->rule('numeric')->minValue(0)->maxValue($max)
-            ->rules(['decimal:0,'.$precision])->step($precision === 2 ? '0.01' : '0.0001');
+            ->rules(['decimal:0,2'])->step('0.01');
     }
 
     /**
      * @param  array<string, mixed>  $arguments
      * @param  array<string, mixed>  $data
      */
-    private function save(string $type, array $arguments, array $data): void
+    private function saveInputs(array $arguments, array $data): void
     {
         Gate::authorize('payroll.edit');
         $payroll = app(MonthlyPayrollPeriod::class);
@@ -452,11 +428,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
         $start = $payroll->start($this->selectedMonth());
         $employee = (int) ($arguments['employee'] ?? 0);
         try {
-            if ($type === 'profile') {
-                $payroll->saveProfile($company, $start, $employee, (int) auth()->id(), $data);
-            } else {
-                $payroll->saveInputs($company, $start, $employee, (int) auth()->id(), $data);
-            }
+            $payroll->saveInputs($company, $start, $employee, (int) auth()->id(), $data);
         } catch (ValidationException $exception) {
             Notification::make()->warning()->title($exception->getMessage())->send();
 

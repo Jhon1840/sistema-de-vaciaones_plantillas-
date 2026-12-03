@@ -82,6 +82,18 @@ final class MonthlyPayrollController extends Controller
         return $workbook->download($month, $preview['rows']);
     }
 
+    public function monthHistory(string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response
+    {
+        abort_unless(Gate::any(['payroll.edit', 'payroll.report', 'payroll.close']), 403);
+        $start = $payroll->start($month);
+
+        return response()->view('admin.monthly-payroll-history', [
+            'month' => $month,
+            'monthLabel' => $start->locale('es')->isoFormat('MMMM [de] YYYY'),
+            'history' => $payroll->manualHistory($company->id(), $start),
+        ], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
     public function slips(Request $request, int $run, OperatingCompany $company, PayrollSlip $slips): Response
     {
         $closed = $slips->closedRun($company->id(), $run);

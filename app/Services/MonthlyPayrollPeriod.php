@@ -7,6 +7,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Database\Query\JoinClause;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -129,6 +130,76 @@ final class MonthlyPayrollPeriod
         abort_unless(GeneratedPayrollWorkbook::isEditable($field), 404);
         validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field)]])->validate();
         $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
+    }
+
+    public function manualHistory(int $companyId, CarbonImmutable $start): LengthAwarePaginator
+    {
+        $periodId = $this->period($companyId, $start)->value('id');
+        $labels = [
+            ...GeneratedPayrollWorkbook::COLUMNS,
+            'seniority_base' => 'Base de antigüedad',
+            'afp_percent' => 'Tasa base AFP (%)',
+            'afp_tiers' => 'Tramos adicionales AFP',
+        ];
+
+        return DB::table('audit_logs as a')
+            ->leftJoin('users as actor', 'actor.id', '=', 'a.actor_user_id')
+            ->leftJoin('employees as e', fn (JoinClause $join) => $join
+                ->where('e.company_id', $companyId)->whereRaw("e.id::text = a.new_values_json->>'employee_id'"))
+            ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
+            ->whereIn('a.entity_type', ['monthly_payroll_input', 'employee_payroll_profile'])
+            ->where('a.action', 'update')->where('a.new_values_json->period_id', (string) $periodId)
+            ->orderByDesc('a.id')
+            ->select(['a.old_values_json', 'a.new_values_json', 'a.created_at', 'actor.name as actor', 'e.employee_code'])
+            ->selectRaw("coalesce(p.full_name, nullif(concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name), '')) as employee")
+            ->paginate(20)
+            ->through(function (stdClass $event) use ($labels): array {
+                $before = json_decode($event->old_values_json ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+                $after = json_decode($event->new_values_json, true, flags: JSON_THROW_ON_ERROR);
+                $changes = [];
+                foreach (array_unique([...array_keys($before), ...array_keys($after)]) as $field) {
+                    $column = $field === 'commission_bonus_override' ? 'other_bonuses' : $field;
+                    if (! isset($labels[$column]) || ($before[$field] ?? null) === ($after[$field] ?? null)) {
+                        continue;
+                    }
+
+                    $old = array_key_exists($column, $before['cell_values'] ?? []) ? $before['cell_values'][$column] : ($before[$field] ?? null);
+                    $new = array_key_exists($column, $after['cell_values'] ?? []) ? $after['cell_values'][$column] : ($after[$field] ?? null);
+                    $changes[$column] = [
+                        'column' => $labels[$column],
+                        'before' => $this->historyValue($old, $field),
+                        'after' => $this->historyValue($new, $field),
+                    ];
+                }
+
+                return [
+                    'employee' => $event->employee, 'code' => $event->employee_code, 'actor' => $event->actor,
+                    'at' => CarbonImmutable::parse($event->created_at, 'UTC')->setTimezone(self::ZONE)->format('d/m/Y H:i:s'),
+                    'changes' => $changes,
+                ];
+            });
+    }
+
+    private function historyValue(mixed $value, string $field): string
+    {
+        if ($field === 'commission_bonus_override' && is_array($value)) {
+            $value = $value['amount'];
+        }
+        if ($field === 'afp_tiers' && is_array($value)) {
+            return $value === [] ? 'Sin tramos' : implode(' · ', array_map(
+                fn (array $tier): string => 'Sobre Bs '.$tier['threshold'].': '.$tier['percent'].' %',
+                $value,
+            ));
+        }
+        if (is_numeric($value) && $field !== 'number'
+            && (GeneratedPayrollWorkbook::cellInputType($field) === 'number'
+                || in_array($field, ['seniority_base', 'afp_percent', 'commission_bonus_override'], true))) {
+            $decimal = BigDecimal::of($value)->strippedOfTrailingZeros();
+
+            return (string) $decimal->toScale(max(2, $decimal->getScale()));
+        }
+
+        return $value === null ? 'Automático / sin ajuste' : ((string) $value === '' ? '—' : (string) $value);
     }
 
     /** Synchronizes changed defaults while the employee save holds the company lock. */
@@ -312,6 +383,16 @@ final class MonthlyPayrollPeriod
                     $inputs[$field] = trim((string) $value);
                 }
             }
+            $modified = array_filter(array_unique([...array_keys($prior), ...array_keys($inputs)]),
+                fn (string $field): bool => ($prior[$field] ?? null) !== ($inputs[$field] ?? null));
+            $columns = array_flip(array_map(fn (string $field): string => $field === 'commission_bonus_override' ? 'other_bonuses' : $field, $modified));
+            $beforeCells = $modified === [] ? [] : ($this->calculate($companyId, $start, $period->id, $employeeId)['rows'][0]['cells'] ?? []);
+            if (array_key_exists('advance', $data) && isset($inputs['advance'])) {
+                $this->saveEmployeeAdvance($employeeId, $actor, $inputs['advance']);
+            }
+            if ($modified === []) {
+                return;
+            }
             $values = ['inputs' => json_encode($inputs, JSON_THROW_ON_ERROR)];
             if ($before === null) {
                 $id = $records->insertGetId($key + $values);
@@ -319,40 +400,25 @@ final class MonthlyPayrollPeriod
                 $id = $before->id;
                 $records->where('id', $id)->update($values);
             }
+            $afterCells = $this->calculate($companyId, $start, $period->id, $employeeId)['rows'][0]['cells'] ?? [];
             $this->audit->record($actor, 'monthly_payroll_input', $id, 'update',
-                $before === null ? null : $key + $prior, $key + $inputs);
+                $key + $prior + ['cell_values' => array_intersect_key($beforeCells, $columns)],
+                $key + $inputs + ['cell_values' => array_intersect_key($afterCells, $columns)]);
         });
     }
 
-    /** @param array<string, mixed> $data */
-    public function saveProfile(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, array $data): void
+    private function saveEmployeeAdvance(int $employeeId, int $actor, string $amount): void
     {
-        DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $data): void {
-            $period = $this->lockOpenPeriod($companyId, $start);
-            abort_unless($this->employees($companyId, $start)->whereNotExists($this->employeeExclusions($period->id))
-                ->where('e.id', $employeeId)->exists(), 404);
-            $tiers = array_values(array_map(fn (array $tier): array => [
-                'threshold' => (string) BigDecimal::of((string) $tier['threshold'])->toScale(2),
-                'percent' => (string) BigDecimal::of((string) $tier['percent'])->toScale(4),
-            ], $data['afp_tiers'] ?? []));
-            usort($tiers, fn (array $a, array $b): int => BigDecimal::of($a['threshold'])->compareTo($b['threshold']));
-            if (count(array_unique(array_column($tiers, 'threshold'))) !== count($tiers)) {
-                $this->reject('Cada tramo de AFP debe tener un punto de inicio distinto.');
-            }
-            $profile = [
-                'seniority_base' => (string) BigDecimal::of((string) $data['seniority_base'])->toScale(2),
-                'seniority_percent' => (string) BigDecimal::of((string) $data['seniority_percent'])->toScale(4),
-                'afp_percent' => (string) BigDecimal::of((string) $data['afp_percent'])->toScale(4),
-                'afp_tiers' => $tiers,
-            ];
-            $key = ['employee_id' => $employeeId];
-            $before = DB::table('employee_payroll_profiles')->where($key)->first();
-            DB::table('employee_payroll_profiles')->updateOrInsert($key, array_replace($profile, [
-                'afp_tiers' => json_encode($tiers, JSON_THROW_ON_ERROR),
-            ]));
-            $this->audit->record($actor, 'employee_payroll_profile', $employeeId, 'update',
-                $before === null ? null : $this->profile($before), $profile);
-        });
+        $key = ['employee_id' => $employeeId];
+        $profiles = DB::table('employee_profiles');
+        $old = (clone $profiles)->where($key)->value('default_advance');
+        $new = (string) BigDecimal::of($amount)->toScale(2);
+        if ($old === $new) {
+            return;
+        }
+
+        $profiles->updateOrInsert($key, ['default_advance' => $new]);
+        $this->audit->record($actor, 'employee', $employeeId, 'updated', ['default_advance' => $old], ['default_advance' => $new]);
     }
 
     public function close(int $companyId, CarbonImmutable $start, int $actor, string $fingerprint): void
@@ -445,7 +511,7 @@ final class MonthlyPayrollPeriod
     }
 
     /** @return array<string, mixed> */
-    private function calculate(int $companyId, CarbonImmutable $start, ?int $periodId): array
+    private function calculate(int $companyId, CarbonImmutable $start, ?int $periodId, ?int $employeeId = null): array
     {
         $baseline = $this->upload->openingBatch($companyId);
         $opening = DB::table('payroll_items as item')->join('payroll_runs as run', 'run.id', '=', 'item.run_id')
@@ -467,7 +533,9 @@ final class MonthlyPayrollPeriod
             ->selectRaw("employee_id, batch_id, row_data_json->>'amount' as amount");
 
         $employees = $this->employees($companyId, $start)
+            ->when($employeeId !== null, fn (Builder $query) => $query->where('e.id', $employeeId))
             ->whereNotExists($this->employeeExclusions($periodId))
+            ->join('companies as company', 'company.id', '=', 'e.company_id')
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
             ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
             ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')
@@ -480,7 +548,7 @@ final class MonthlyPayrollPeriod
             ->select([
                 'e.id', 'e.employee_code', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'e.nationality', 'e.date_of_birth',
                 'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.id as branch_id', 'b.name as branch', 'j.name as position',
-                'settings.seniority_base', 'settings.seniority_percent', 'settings.afp_percent', 'settings.afp_tiers',
+                'company.code as company_code', 'settings.seniority_percent',
                 'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'att.through_date', 'att.attendance_branch_id',
                 'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
                 'commission.batch_id as commission_batch_id',
@@ -513,10 +581,8 @@ final class MonthlyPayrollPeriod
     private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag, int $monthWorkdays): array
     {
         $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
-        $inputs = array_diff_key(
-            json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR),
-            array_flip(PayrollCalculation::CALCULATED_TOTALS),
-        );
+        $storedInputs = json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+        $inputs = array_diff_key($storedInputs, array_flip(PayrollCalculation::CALCULATED_TOTALS));
         $commissionOverride = $inputs['commission_bonus_override'] ?? null;
         unset($inputs['commission_bonus_override']);
         $effectiveInputs = $inputs;
@@ -527,7 +593,10 @@ final class MonthlyPayrollPeriod
             }
             $effectiveInputs['other_bonuses'] = $inputs['other_bonuses'] ?? $employee->commission_amount;
         }
-        $profile = $employee->seniority_base === null ? null : $this->profile($employee);
+        $seniorityPercent = $inputs['seniority_percent'] ?? $employee->seniority_percent;
+        if ($seniorityPercent === null && isset($storedInputs['seniority']) && BigDecimal::of($storedInputs['seniority'])->isZero()) {
+            $seniorityPercent = '0';
+        }
         $salary = $inputs['salary'] ?? $employee->salary;
         $hireDate = $inputs['hire_date'] ?? $employee->hire_date;
         $advance = $inputs['advance'] ?? $employee->default_advance ?? '0';
@@ -543,16 +612,8 @@ final class MonthlyPayrollPeriod
         }
         $days = $inputs['paid_days'] ?? (string) $defaultDays;
         $issues = [];
-        if ($profile === null) {
-            $pending = match (true) {
-                isset($inputs['seniority'], $inputs['afp']) => null,
-                isset($inputs['afp']) => 'Antigüedad pendiente',
-                isset($inputs['seniority']) => 'AFP pendiente de confirmar',
-                default => 'Antigüedad y AFP pendientes',
-            };
-            if ($pending !== null) {
-                $issues[] = $pending;
-            }
+        if ($seniorityPercent === null) {
+            $issues[] = 'Antigüedad pendiente';
         }
         if ($salary === null) {
             $issues[] = 'Falta el haber básico';
@@ -560,13 +621,12 @@ final class MonthlyPayrollPeriod
         if ($hireDate === null) {
             $issues[] = 'Falta la fecha de ingreso';
         }
-        $afpPercent = $profile['afp_percent'] ?? PayrollCalculation::DEFAULT_AFP_PERCENT;
-        $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance], $profile['seniority_base'] ?? '0',
-            $inputs['seniority_percent'] ?? $profile['seniority_percent'] ?? '0', $afpPercent, $profile['afp_tiers'] ?? PayrollCalculation::DEFAULT_AFP_TIERS,
+        $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance],
+            $seniorityPercent ?? '0', $employee->company_code === 'LATCO' ? $employee->employee_code : null,
             (int) $employee->absences, (int) $employee->late, $monthWorkdays);
 
         return [
-            'employee_id' => (int) $employee->id, 'profile' => $profile, 'inputs' => $inputs, 'afp_percent' => $afpPercent,
+            'employee_id' => (int) $employee->id, 'inputs' => $inputs,
             'commission_amount' => $employee->commission_amount,
             'issues' => $issues, 'default_days' => $defaultDays, 'absence_days' => (int) $employee->absences,
             'late_days' => (int) $employee->late, 'late_discount_days' => $amounts['late_discount_days'],
@@ -580,23 +640,12 @@ final class MonthlyPayrollPeriod
                 'worked_days' => PayrollCalculation::BASE_DAYS, 'hire_date' => $hireDate,
                 'change' => implode('/', array_filter([$left ? 'R' : '', $joined ? 'I' : ''])),
                 'change_date' => $left ? $departure : ($joined ? $hireDate : null),
-                'salary' => $salary, 'paid_days' => $days, 'seniority_percent' => $profile['seniority_percent'] ?? null,
+                'salary' => $salary, 'paid_days' => $days, 'seniority_percent' => $seniorityPercent,
                 'tax_credit' => $inputs['tax_credit'] ?? '0', 'extra_hours' => $inputs['extra_hours'] ?? '0',
                 'production_bonus' => $inputs['production_bonus'] ?? '0', 'other_bonuses' => $inputs['other_bonuses'] ?? '0',
                 'sunday_days' => $inputs['sunday_days'] ?? '0', 'sunday_pay' => $inputs['sunday_pay'] ?? '0',
                 'rc_iva' => $inputs['rc_iva'] ?? '0', 'advance' => $advance, 'notes' => $inputs['notes'] ?? '',
             ], array_intersect_key($effectiveInputs, GeneratedPayrollWorkbook::COLUMNS), $amounts),
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private function profile(stdClass $record): array
-    {
-        return [
-            'seniority_base' => $record->seniority_base,
-            'seniority_percent' => $record->seniority_percent,
-            'afp_percent' => $record->afp_percent,
-            'afp_tiers' => json_decode($record->afp_tiers, true, flags: JSON_THROW_ON_ERROR),
         ];
     }
 

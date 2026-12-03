@@ -12,6 +12,11 @@
             @endif
         </div>
         <div class="workforce-actions">
+            @if ($canSeeDetails)
+                <x-filament::button tag="a" size="sm" color="gray" icon="heroicon-o-clock" :href="route('admin.payroll.month.history', $month)">
+                    Historial de ediciones
+                </x-filament::button>
+            @endif
             @if ($hasExcludedEmployees)
                 <x-filament::button type="button" size="sm" icon="heroicon-o-user-plus" wire:click="mountAction('restoreEmployee')">
                     Volver a agregar empleado
@@ -172,7 +177,7 @@
                                 @if ($key === 'name')
                                     <th scope="row" class="workforce-payroll-employee">{{ $filtered ? 'TOTALES FILTRADOS' : $totals[$key] }}</th>
                                 @else
-                                    <td>{{ $totals[$key] ?? '' }}</td>
+                                    <td>{{ isset($totals[$key]) ? number_format((float) $totals[$key], 2, '.', ',') : '' }}</td>
                                 @endif
                             @endforeach
                         </tr>

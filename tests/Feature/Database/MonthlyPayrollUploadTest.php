@@ -97,12 +97,15 @@ class MonthlyPayrollUploadTest extends TestCase
         ]);
         DB::table('employee_profiles')->insert(['employee_id' => $employee, 'branch_id' => $branch, 'reported_salary' => '3000']);
         $payroll->saveInputs($company, $payroll->start('2026-01'), $employee, $admin->id, ['advance' => '100']);
+        $openingEmployee = DB::table('employees')->where('employee_code', '009')->soleValue('id');
+        $openingRow = 'wire:key="payroll-2026-01-'.$openingEmployee.'"';
+        $otherRow = 'wire:key="payroll-2026-01-'.$employee.'"';
 
         Livewire::test(MonthlyPayroll::class, ['month' => '2026-01'])
-            ->set('advance', 'quincenal')->assertSee('DEMO ANA')->assertDontSee('Empleado con importe')
+            ->set('advance', 'quincenal')->assertSeeHtml($openingRow)->assertDontSeeHtml($otherRow)
             ->set('branch', 'la paz')->assertSee('No hay empleados que coincidan con los filtros.')
-            ->set('advance', 'importe')->assertSee('Empleado con importe')->assertDontSee('DEMO ANA')->assertSee('TOTALES FILTRADOS')
-            ->set('advance', '')->set('branch', '')->assertSee('DEMO ANA')->assertSee('Empleado con importe');
+            ->set('advance', 'importe')->assertSeeHtml($otherRow)->assertDontSeeHtml($openingRow)->assertSee('TOTALES FILTRADOS')
+            ->set('advance', '')->set('branch', '')->assertSeeHtml($openingRow)->assertSeeHtml($otherRow);
     }
 
     public function test_unauthorized_user_cannot_upload_download_or_close(): void

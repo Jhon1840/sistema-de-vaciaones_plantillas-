@@ -33,6 +33,9 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::get('leave/preview', [LeaveRequestController::class, 'preview'])->can('leave.create')->name('leave.preview');
     Route::post('leave', [LeaveRequestController::class, 'store'])->can('leave.create')->name('leave.store');
     Route::get('leave/{id}', [LeaveRequestController::class, 'show'])->whereNumber('id')->can('leave.view')->name('leave.show');
+    Route::get('leave/{id}/edit', [LeaveRequestController::class, 'edit'])->whereNumber('id')->can('leave.view')->can('leave.create')->name('leave.edit');
+    Route::get('leave/{id}/preview', [LeaveRequestController::class, 'previewEdit'])->whereNumber('id')->can('leave.view')->can('leave.create')->name('leave.preview-edit');
+    Route::put('leave/{id}', [LeaveRequestController::class, 'update'])->whereNumber('id')->can('leave.view')->can('leave.create')->name('leave.update');
     Route::get('leave/{id}/vacation-slip', [LeaveRequestController::class, 'vacationSlip'])->whereNumber('id')->can('leave.view')->name('leave.vacation-slip');
     Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
     Route::post('leave/{id}/cancel', [LeaveRequestController::class, 'cancel'])->whereNumber('id')->can('leave.decide')->name('leave.cancel');
@@ -69,6 +72,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::get('employees/{employee}/edit', [EmployeeController::class, 'form'])->whereNumber('employee')->can('employees.update')->name('employees.edit');
     Route::put('employees/{employee}', [EmployeeController::class, 'save'])->whereNumber('employee')->can('employees.update')->name('employees.update');
     Route::delete('employees/{employee}', [EmployeeController::class, 'archive'])->whereNumber('employee')->can('employees.archive')->name('employees.archive');
+    Route::patch('employees/{employee}/status', [EmployeeController::class, 'updateStatus'])->whereNumber('employee')->can('employees.update')->name('employees.status');
     Route::post('employees/{employee}/vacations', [EmployeeController::class, 'adjust'])->whereNumber('employee')->can('vacations.adjust')->name('employees.vacations.adjust');
 });
 

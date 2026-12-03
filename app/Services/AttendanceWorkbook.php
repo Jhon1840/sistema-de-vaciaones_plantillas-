@@ -13,8 +13,10 @@ use OpenSpout\Reader\XLSX\Reader;
 
 final class AttendanceWorkbook
 {
+    public const MAX_ROWS = 300_000;
+
     /** @return Generator<array{row: int, code: string, branch: string, at: string, direction: string}> */
-    public function rows(string $path): Generator
+    public function rows(string $path, string $period): Generator
     {
         $options = new Options;
         $options->SHOULD_PRESERVE_EMPTY_ROWS = true;
@@ -43,7 +45,7 @@ final class AttendanceWorkbook
                     $get = fn (string $key): mixed => $cells[$columns[$key] ?? -1] ?? '';
                     $code = $this->text($get('id_codemp'));
                     $branch = self::branchKey($this->text($get('sucursal')));
-                    $at = $this->timestamp($get('marcaciones'), $options->SHOULD_USE_1904_DATES);
+                    $at = $this->timestamp($get('marcaciones'), $options->SHOULD_USE_1904_DATES, $period, (int) $number);
                     if ($code === '' || mb_strlen($code) > 40 || $branch === '' || $at === null) {
                         throw ValidationException::withMessages(['file' => "Fila {$number}: se necesita ID_codEMP, sucursal y una fecha y hora válidas."]);
                     }
@@ -88,7 +90,7 @@ final class AttendanceWorkbook
         return is_scalar($value) ? trim((string) $value) : '';
     }
 
-    private function timestamp(mixed $value, bool $uses1904Dates): ?string
+    private function timestamp(mixed $value, bool $uses1904Dates, string $period, int $row): ?string
     {
         if ($value instanceof DateTimeInterface) {
             return $value->format('Y-m-d H:i:s');
@@ -105,8 +107,32 @@ final class AttendanceWorkbook
         }
         $value = preg_replace('/\s+/u', ' ', trim(mb_strtolower($value)));
         $value = preg_replace('/\b([ap])\s*\.\s*m\s*\.?$/', '$1m', (string) $value);
-        foreach (['d/m/Y h:i a', 'd/m/Y h:i:s a', 'd/m/Y H:i', 'd/m/Y H:i:s', 'Y-m-d H:i', 'Y-m-d H:i:s'] as $format) {
-            $at = DateTimeImmutable::createFromFormat('!'.$format, $value);
+        if (! str_contains($value, '/')) {
+            return $this->textTimestamp($value, 'Y-m-d');
+        }
+
+        $dayFirst = $this->textTimestamp($value, 'd/m/Y');
+        $monthFirst = $this->textTimestamp($value, 'm/d/Y');
+        if ($dayFirst === null || $monthFirst === null || $dayFirst === $monthFirst) {
+            return $dayFirst ?? $monthFirst;
+        }
+
+        foreach ([$dayFirst, $monthFirst] as $at) {
+            if (str_starts_with($at, $period.'-')) {
+                return $at;
+            }
+        }
+
+        throw ValidationException::withMessages([
+            'file' => "Fila {$row}: la fecha y hora son ambiguas para el mes seleccionado. Use una fecha de Excel o el formato AAAA-MM-DD con la hora.",
+        ]);
+    }
+
+    private function textTimestamp(string $value, string $dateFormat): ?string
+    {
+        $timeFormats = $dateFormat === 'Y-m-d' ? ['H:i', 'H:i:s'] : ['h:i a', 'h:i:s a', 'H:i', 'H:i:s'];
+        foreach ($timeFormats as $timeFormat) {
+            $at = DateTimeImmutable::createFromFormat("!$dateFormat $timeFormat", $value);
             if ($at && DateTimeImmutable::getLastErrors() === false) {
                 return $at->format('Y-m-d H:i:s');
             }

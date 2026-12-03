@@ -311,6 +311,68 @@ final class MonthlyAttendanceTest extends TestCase
         }
     }
 
+    public function test_imports_month_first_punches_when_coverage_is_confirmed(): void
+    {
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 12, 1));
+        [$company] = $this->calendar();
+        $branch = DB::table('branches')->insertGetId(['company_id' => $company, 'code' => 'SUCRE', 'name' => 'Sucre']);
+        $employees = [];
+        for ($code = 1; $code <= 7; $code++) {
+            $employees[] = $this->employee($company, $branch, (string) $code);
+        }
+        $punches = array_map(fn (int $index): array => [
+            (string) ($index % 7 + 1), 'Sucre', $index < 21 ? '11/18/2026 14:27:15' : '11/19/2026 08:02:26', 'Entrada',
+        ], range(0, 39));
+        $file = $this->workbook($punches);
+        try {
+            $payload = ['period' => '2026-11', 'import_branch' => $branch];
+            $this->actingAs($this->administrativeUser())->get('/admin/attendance')
+                ->assertOk()->assertSee('Importar Excel')->assertDontSee('Previsualizar Excel');
+            $this->post('/admin/attendance', $payload + ['file' => new UploadedFile($file, 'sucre.xlsx', test: true)])
+                ->assertSessionHasErrors('confirmed');
+            $this->assertDatabaseCount('attendance_events', 0);
+            $this->post('/admin/attendance', $payload + ['confirmed' => '1', 'file' => new UploadedFile($file, 'sucre.xlsx', test: true)])
+                ->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('attendance_months', ['branch_id' => $branch, 'source_rows' => 40]);
+            $this->assertDatabaseHas('attendance_events', [
+                'employee_id' => $employees[0], 'branch_id' => $branch, 'occurred_at' => '2026-11-18 14:27:15', 'direction' => 'review',
+            ]);
+            $this->assertDay($employees[0], '2026-11-18', ['status' => 'review']);
+        } finally {
+            unlink($file);
+        }
+    }
+
+    public function test_import_detects_text_dates_using_the_month_and_rejects_unresolved_dates(): void
+    {
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 12, 20));
+        [$company, $branch] = $this->calendar();
+        $employee = $this->employee($company, $branch, '1');
+        $this->actingAs($this->administrativeUser());
+        $file = $this->workbook([
+            ['1', 'Sant Cruz', '11/12/2026 07:38', 'M/Ent'],
+            ['1', 'Santa Cruz', new DateTimeImmutable('2026-11-12 12:06:00'), 'M/Ent', 'M/Sal'],
+            ['1', 'SCZ', '18/11/2026 08:00', 'M/Ent'],
+        ]);
+        $invalid = $this->workbook([['1', 'SCZ', '11/31/2026 08:00', 'M/Ent']]);
+        try {
+            $payload = ['period' => '2026-11', 'import_branch' => $branch, 'confirmed' => '1'];
+            $this->post('/admin/attendance', $payload + ['file' => new UploadedFile($file, 'marcaciones.xlsx', test: true)])
+                ->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $employee, 'occurred_at' => '2026-11-12 07:38:00', 'direction' => 'in']);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $employee, 'occurred_at' => '2026-11-12 12:06:00', 'direction' => 'out']);
+            $this->assertDatabaseHas('attendance_events', ['employee_id' => $employee, 'occurred_at' => '2026-11-18 08:00:00']);
+            $this->post('/admin/attendance', ['period' => '2026-10'] + $payload + ['file' => new UploadedFile($file, 'marcaciones.xlsx', test: true)])
+                ->assertSessionHasErrors(['file' => 'Fila 2: la fecha y hora son ambiguas para el mes seleccionado. Use una fecha de Excel o el formato AAAA-MM-DD con la hora.']);
+            $this->post('/admin/attendance', $payload + ['file' => new UploadedFile($invalid, 'marcaciones.xlsx', test: true)])
+                ->assertSessionHasErrors(['file' => 'Fila 2: se necesita ID_codEMP, sucursal y una fecha y hora válidas.']);
+            $this->assertDatabaseCount('attendance_events', 3);
+        } finally {
+            unlink($file);
+            unlink($invalid);
+        }
+    }
+
     public function test_imports_one_hundred_thousand_unique_punches_and_paginates_the_report(): void
     {
         $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 24));

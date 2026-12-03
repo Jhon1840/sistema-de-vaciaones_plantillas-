@@ -3,6 +3,15 @@
         @can('employees.update')
             @if (!$employee['archived_at'])
                 <x-filament::button tag="a" :href="route('admin.employees.edit', $employee['id'])">Editar ficha</x-filament::button>
+                @php($active = $employee['status'] === 'ACTIVE')
+                <form method="post" action="{{ route('admin.employees.status', $employee['id']) }}">
+                    @csrf
+                    @method('PATCH')
+                    <input type="hidden" name="status" value="{{ $active ? 'INACTIVE' : 'ACTIVE' }}">
+                    <x-filament::button type="submit" :color="$active ? 'warning' : 'success'">
+                        {{ $active ? 'Inactivar empleado' : 'Activar empleado' }}
+                    </x-filament::button>
+                </form>
             @endif
         @endcan
         <x-filament::button tag="a" color="gray" :href="route('admin.employees.index')">Volver a empleados</x-filament::button>
@@ -12,7 +21,11 @@
         <dl class="workforce-grid workforce-description">
             @foreach (['employee_code' => 'Código', 'company' => 'Empresa', 'branch' => 'Sucursal', 'position' => 'Cargo', 'sex' => 'Sexo', 'status' => 'Estado', 'date_of_birth' => 'Nacimiento', 'hire_date' => 'Ingreso', 'seniority_date' => 'Antigüedad', 'termination_date' => 'Retiro', 'identity_document' => 'C.I.', 'identity_complement' => 'Complemento', 'phone' => 'Teléfono', 'email' => 'Correo', 'address' => 'Dirección', 'reported_salary' => 'Salario reportado'] as $field => $label)
                 @if (array_key_exists($field, $employee))
-                    @php($value = $field === 'status' ? ($employee['archived_at'] ? 'Archivado' : (['ACTIVE' => 'Activo', 'INACTIVE' => 'Inactivo'][$employee[$field]] ?? $employee[$field])) : $employee[$field])
+                    @php($value = match ($field) {
+                        'status' => $employee['archived_at'] ? 'Archivado' : (['ACTIVE' => 'Activo', 'INACTIVE' => 'Inactivo'][$employee[$field]] ?? $employee[$field]),
+                        'seniority_date' => $seniority,
+                        default => $employee[$field],
+                    })
                     <div><dt>{{ $label }}</dt><dd>{{ filled($value) ? $value : '—' }}</dd></div>
                 @endif
             @endforeach

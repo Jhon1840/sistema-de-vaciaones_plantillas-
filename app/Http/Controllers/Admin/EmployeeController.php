@@ -6,8 +6,10 @@ use App\Http\Controllers\Controller;
 use App\Services\AdminAudit;
 use App\Services\EmployeeDirectory;
 use App\Services\GeneratedPayrollWorkbook;
+use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
+use DateTimeImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -96,7 +98,27 @@ final class EmployeeController extends Controller
                 'position' => DB::table('positions')->where('id', $entry->position_id)->value('name'),
                 'company' => DB::table('companies')->where('id', $entry->company_id)->value('legal_name')],
             'vacation' => $vacation, 'history' => $history,
+            'seniority' => $this->seniorityDuration($entry->seniority_date ?? $entry->hire_date, $entry->termination_date),
         ]);
+    }
+
+    private function seniorityDuration(?string $start, ?string $termination): ?string
+    {
+        if ($start === null) {
+            return null;
+        }
+
+        $today = now('America/La_Paz')->toDateString();
+        $end = $termination === null ? $today : min($today, $termination);
+        if ($start > $end) {
+            return null;
+        }
+
+        $duration = (new DateTimeImmutable($start))->diff(new DateTimeImmutable($end));
+        $years = $duration->y === 1 ? 'año' : 'años';
+        $months = $duration->m === 1 ? 'mes' : 'meses';
+
+        return "{$duration->y} {$years} y {$duration->m} {$months}";
     }
 
     public function form(OperatingCompany $operatingCompany, MonthlyPayrollUpload $payroll, ?int $employee = null): View
@@ -109,6 +131,7 @@ final class EmployeeController extends Controller
 
         return view('admin.employee-form', [
             'employee' => $snapshot === null ? null : [...$this->visible($snapshot, $viewSensitive), 'id' => $employee],
+            'seniority' => $this->seniorityDuration($entry?->hire_date, $entry?->termination_date),
             'advanceOptions' => GeneratedPayrollWorkbook::ADVANCE_OPTIONS,
             'openingAdvanceFlag' => $viewSensitive && $employee !== null && ($snapshot['advance_flag'] ?? null) === null ? $payroll->openingAdvanceFlag($companyId, $employee) : null,
             'branches' => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->get(['id', 'name']),
@@ -116,11 +139,14 @@ final class EmployeeController extends Controller
         ]);
     }
 
-    public function save(Request $request, AdminAudit $audit, OperatingCompany $operatingCompany, ?int $employee = null): RedirectResponse
+    public function save(Request $request, AdminAudit $audit, OperatingCompany $operatingCompany, MonthlyPayrollPeriod $payroll, ?int $employee = null): RedirectResponse
     {
         $creating = $employee === null;
         $companyId = $operatingCompany->id();
-        $id = DB::transaction(function () use ($request, $audit, $employee, $creating, $companyId): int {
+        $id = DB::transaction(function () use ($request, $audit, $payroll, $employee, $creating, $companyId): int {
+            if (! $creating && $request->hasAny(['advance_flag', 'default_advance'])) {
+                DB::table('companies')->where('id', $companyId)->lockForUpdate()->first(['id']);
+            }
             $entry = $creating ? null : $this->find($employee, companyId: $companyId, lock: true);
             abort_if($entry?->archived_at !== null, 404);
             $company = $companyId;
@@ -128,12 +154,11 @@ final class EmployeeController extends Controller
                 'employee_code' => $creating ? ['required', 'string', 'max:40', 'regex:/\A[A-Za-z0-9_-]+\z/', Rule::unique('employees')] : ['prohibited'],
                 'company_id' => ['prohibited'],
                 'full_name' => ['required', 'string', 'max:200', 'regex:/\S+\s+\S/u'],
-                'status' => ['required', Rule::in(['ACTIVE', 'INACTIVE', $entry?->status ?? 'ACTIVE'])],
-                'sex' => ['sometimes', 'nullable', 'string', 'max:10'],
+                'status' => [$creating ? 'sometimes' : 'required', Rule::in(['ACTIVE', 'INACTIVE', $entry?->status ?? 'ACTIVE'])],
+                'sex' => ['sometimes', 'nullable', 'string', Rule::in(['M', 'F'])],
                 'branch_id' => ['sometimes', 'nullable', 'integer', Rule::exists('branches', 'id')->where('company_id', $company)],
                 'position_id' => ['sometimes', 'nullable', 'integer', Rule::exists('positions', 'id')->where('company_id', $company)],
                 'hire_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
-                'seniority_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
                 'date_of_birth' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
                 'termination_date' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
             ];
@@ -156,6 +181,7 @@ final class EmployeeController extends Controller
 
             $data = $request->validate($rules);
             $basic = Arr::except($data, self::PROFILE);
+            $basic['seniority_date'] = array_key_exists('hire_date', $data) ? $data['hire_date'] : $entry?->hire_date;
             $parts = preg_split('/\s+/u', $data['full_name']);
             if ($creating || $data['full_name'] !== $entry->full_name) {
                 $basic['first_surname'] = array_shift($parts);
@@ -170,6 +196,7 @@ final class EmployeeController extends Controller
             $basic['updated_at'] = now('UTC');
             if ($creating) {
                 $basic['company_id'] = $companyId;
+                $basic['status'] ??= 'ACTIVE';
                 $employee = DB::table('employees')->insertGetId([...$basic, 'document_type' => 'CI', 'created_at' => $basic['updated_at']]);
             } else {
                 DB::table('employees')->where('id', $employee)->update($basic);
@@ -178,6 +205,7 @@ final class EmployeeController extends Controller
             $before = $entry === null ? null : $this->snapshot($entry);
             $after = $this->snapshot($this->find($employee, companyId: $companyId));
             if ($before !== null) {
+                $payroll->syncEmployeeAdvance($companyId, $employee, $request->user()->id, $before, $after);
                 $keys = array_filter(array_keys($after), fn ($key) => $before[$key] !== $after[$key]);
                 $before = Arr::only($before, $keys);
                 $after = Arr::only($after, $keys);
@@ -188,6 +216,23 @@ final class EmployeeController extends Controller
         });
 
         return $this->backToEmployee($id, 'Ficha guardada.');
+    }
+
+    public function updateStatus(Request $request, int $employee, AdminAudit $audit, OperatingCompany $operatingCompany): RedirectResponse
+    {
+        $status = $request->validate(['status' => ['required', Rule::in(['ACTIVE', 'INACTIVE'])]])['status'];
+        DB::transaction(function () use ($request, $employee, $status, $audit, $operatingCompany): void {
+            $entry = $this->find($employee, companyId: $operatingCompany->id(), lock: true);
+            abort_if($entry->archived_at !== null, 404);
+            if ($entry->status === $status) {
+                return;
+            }
+
+            DB::table('employees')->where('id', $employee)->update(['status' => $status, 'updated_at' => now('UTC')]);
+            $audit->record($request->user()->id, 'employee', $employee, 'updated', ['status' => $entry->status], ['status' => $status]);
+        });
+
+        return $this->backToEmployee($employee, $status === 'ACTIVE' ? 'Empleado activado.' : 'Empleado inactivado.');
     }
 
     public function archive(Request $request, int $employee, AdminAudit $audit, OperatingCompany $operatingCompany): RedirectResponse

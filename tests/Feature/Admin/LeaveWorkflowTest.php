@@ -12,6 +12,37 @@ class LeaveWorkflowTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_editing_an_approved_request_records_the_editor_and_replaces_the_vacation_charge(): void
+    {
+        [, $approver, $payload] = $this->fixture();
+        $this->actingAs($approver)->post('/admin/leave', $payload)->assertSessionHasNoErrors();
+        $record = DB::table('leave_requests')->sole();
+        $editor = User::factory()->create();
+        DB::table('role_user')->insert([
+            'user_id' => $editor->id,
+            'role_id' => DB::table('roles')->where('key', 'talent-human')->value('id'),
+        ]);
+        $detail = route('admin.leave.show', $record->id);
+        $edit = route('admin.leave.edit', $record->id);
+        $update = route('admin.leave.update', $record->id);
+        $this->actingAs(User::factory()->create())->put($update, $payload)->assertForbidden();
+        $this->actingAs($editor)->get($edit)->assertOk()->assertSee('Guardar cambios');
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 12, 2)->setTime(15, 30));
+        $changed = [...$payload, 'half_days' => [], 'applicant_comment' => 'Fechas confirmadas'];
+        $this->put($update, $changed)->assertRedirect($detail)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('leave_requests', [
+            'id' => $record->id, 'requested_days' => '2.00', 'state' => 'approved',
+            'approver_user_id' => $approver->id, 'applicant_comment' => 'Fechas confirmadas',
+        ]);
+        $this->assertSame(-2.0, (float) DB::table('vacation_ledger')->where('request_id', $record->id)->sum('delta_days'));
+        $this->get($detail)->assertOk()->assertSee($editor->name)->assertSee('2026-12-02 15:30:00');
+        $this->put($update, $changed)->assertRedirect($detail);
+        $this->assertSame(1, DB::table('audit_logs')->where('entity_type', 'leave_request')->where('action', 'edited')->count());
+        $this->actingAs($approver)->post(route('admin.leave.cancel', $record->id))->assertRedirect($detail)->assertSessionHasNoErrors();
+        $this->assertSame(0.0, (float) DB::table('vacation_ledger')->where('request_id', $record->id)->sum('delta_days'));
+        $this->get($edit)->assertNotFound();
+    }
+
     public function test_custom_role_with_permissions_can_register_and_cancel_an_approved_vacation(): void
     {
         $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 24));

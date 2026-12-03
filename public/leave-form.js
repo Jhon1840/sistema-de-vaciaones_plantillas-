@@ -138,7 +138,7 @@ field('start_date').addEventListener('change', () => {
 });
 field('end_date').addEventListener('change', preview);
 form.addEventListener('submit', (event) => {
-    if (submit.disabled || !window.confirm('¿Registrar la solicitud con estos datos?')) event.preventDefault();
+    if (submit.disabled || !window.confirm(form.dataset.confirm)) event.preventDefault();
 });
 setReasons(window.leaveFormData.reason);
 preview();

@@ -20,11 +20,20 @@
                 @endif
                 <x-workforce.input label="Apellidos y nombres" name="full_name" :value="old('full_name', $employee['full_name'] ?? '')" maxlength="200" required />
                 <x-workforce.select label="Estado" name="status" :options="$statuses" :selected="old('status', $status)" required />
-                <x-workforce.input label="Sexo" name="sex" :value="old('sex', $employee['sex'] ?? '')" maxlength="10" />
+                <x-workforce.select label="Sexo" name="sex" :options="['M' => 'M', 'F' => 'F']" :selected="old('sex', $employee['sex'] ?? null)" placeholder="Seleccionar" />
                 <x-workforce.select label="Sucursal" name="branch_id" :options="$branches->pluck('name', 'id')" :selected="old('branch_id', $employee['branch_id'] ?? null)" placeholder="Sin asignar" />
                 <x-workforce.select label="Cargo" name="position_id" :options="$positions->pluck('name', 'id')" :selected="old('position_id', $employee['position_id'] ?? null)" placeholder="Sin asignar" />
-                @foreach (['date_of_birth' => 'Nacimiento', 'hire_date' => 'Ingreso', 'seniority_date' => 'Antigüedad', 'termination_date' => 'Retiro'] as $field => $label)
-                    <x-workforce.input :label="$label" :name="$field" type="date" :value="old($field, $employee[$field] ?? '')" />
+                @foreach (['date_of_birth' => 'Nacimiento', 'hire_date' => 'Ingreso', 'seniority_date' => 'Fecha base de antigüedad', 'termination_date' => 'Retiro'] as $field => $label)
+                    @if ($field === 'seniority_date')
+                        <div class="workforce-field">
+                            <x-workforce.input :label="$label" name="display_seniority_date" type="date" :value="old('hire_date', $employee['hire_date'] ?? '')" readonly />
+                            @if ($editing)
+                                <p>Antigüedad calculada <strong>{{ $seniority ?? '—' }}</strong></p>
+                            @endif
+                        </div>
+                    @else
+                        <x-workforce.input :label="$label" :name="$field" type="date" :value="old($field, $employee[$field] ?? '')" />
+                    @endif
                 @endforeach
             </div>
             @can('employees.sensitive.update')
@@ -78,6 +87,12 @@
         </form>
     </x-filament::section>
     <script>
+        const hireDate = document.querySelector('input[name="hire_date"]');
+        const seniorityDate = document.querySelector('input[name="display_seniority_date"]');
+        hireDate.addEventListener('input', () => {
+            seniorityDate.value = hireDate.value;
+        });
+
         for (const checkbox of document.querySelectorAll('[data-enable-sensitive]')) {
             checkbox.addEventListener('change', () => {
                 const inputs = checkbox.closest('.workforce-field').querySelectorAll('[data-sensitive-field]');

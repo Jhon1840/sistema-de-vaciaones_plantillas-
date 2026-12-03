@@ -54,10 +54,13 @@ class EmployeeAdministrationTest extends TestCase
         $this->post('/admin/employees', [
             'employee_code' => 'LATCO-1',
             'full_name' => 'REYES TORRES ANA',
-            'status' => 'ACTIVE',
+            'hire_date' => '2025-10-01',
         ])->assertSessionHasNoErrors();
 
-        $this->assertDatabaseHas('employees', ['employee_code' => 'LATCO-1', 'company_id' => $company]);
+        $this->assertDatabaseHas('employees', [
+            'employee_code' => 'LATCO-1', 'company_id' => $company, 'status' => 'ACTIVE',
+            'hire_date' => '2025-10-01', 'seniority_date' => '2025-10-01',
+        ]);
     }
 
     public function test_employee_mutations_keep_audited_history_and_reserve_the_code(): void
@@ -81,13 +84,15 @@ class EmployeeAdministrationTest extends TestCase
             'employee_code' => '008', 'full_name' => 'REYES TORRES ANA',
         ])->assertSessionHasErrors('employee_code');
         $this->put("/admin/employees/{$id}", [
-            'full_name' => 'REYES TORRES ANA MARIA', 'hire_date' => '2026-01-15', 'status' => 'ACTIVE',
+            'full_name' => 'REYES TORRES ANA MARIA', 'hire_date' => '2026-01-15', 'seniority_date' => '2025-01-15', 'status' => 'ACTIVE',
         ])->assertSessionHasNoErrors();
         $this->post("/admin/employees/{$id}/vacations", ['balance' => '-2.50', 'reason' => 'Verified correction'])
             ->assertSessionHasNoErrors();
         $this->delete("/admin/employees/{$id}")->assertSessionHasNoErrors();
 
-        $this->assertDatabaseHas('employees', ['id' => $id, 'employee_code' => '007', 'hire_date' => '2026-01-15']);
+        $this->assertDatabaseHas('employees', [
+            'id' => $id, 'employee_code' => '007', 'hire_date' => '2026-01-15', 'seniority_date' => '2026-01-15',
+        ]);
         $this->assertNotNull(DB::table('employees')->find($id)->archived_at);
         $this->assertDatabaseHas('vacation_ledger', ['employee_id' => $id, 'delta_days' => '-2.50', 'actor_user_id' => $user->id]);
         $this->assertDatabaseCount('audit_logs', 4);

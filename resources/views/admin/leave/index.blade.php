@@ -20,7 +20,7 @@
     <x-filament::section class="workforce-leave-list">
         <div class="workforce-table-wrap">
             <table class="workforce-table workforce-leave-table">
-                <thead><tr><th>Solicitud</th><th>Empleado</th><th>Sucursal</th><th>Tipo y motivo</th><th>Fecha de registro</th><th>Días</th><th>Estado</th><th>Boleta</th></tr></thead>
+                <thead><tr><th>Solicitud</th><th>Empleado</th><th>Sucursal</th><th>Tipo y motivo</th><th>Fecha de registro</th><th>Días</th><th>Estado</th><th>Acciones</th></tr></thead>
                 <tbody>
                     @forelse ($requests as $record)
                         <tr>
@@ -35,6 +35,9 @@
                             <td>{{ $record->requested_days }}</td>
                             <td class="workforce-leave-state"><x-workforce.leave-status :state="$record->state" /></td>
                             <td class="workforce-leave-print">
+                                @if ($canCreate && in_array($record->state, \App\Http\Controllers\Admin\LeaveRequestController::EDITABLE_STATES, true))
+                                    <x-filament::button tag="a" size="sm" color="gray" :href="route('admin.leave.edit', $record->id)">Editar</x-filament::button>
+                                @endif
                                 @if ($record->state === 'approved' && $record->type_code === 'vacation')
                                     <x-workforce.vacation-slip-button :request-id="$record->id" size="sm" icon="heroicon-o-printer" aria-label="Imprimir boleta de {{ $record->request_no }}">
                                         Imprimir

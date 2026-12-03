@@ -25,6 +25,8 @@ final class LeaveRequestController extends Controller
 {
     private const ZONE = 'America/La_Paz';
 
+    public const EDITABLE_STATES = ['requested', 'approved'];
+
     public function __construct(private OperatingCompany $company, private LeaveCalendar $calendar, private AdminAudit $audit) {}
 
     public function index(Request $request): View
@@ -93,6 +95,37 @@ final class LeaveRequestController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $actor = $request->user()->id;
+        $input = $this->validatedRequest($request);
+        $company = $this->company->id();
+        $id = DB::transaction(function () use ($input, $company, $actor): int {
+            $employee = $this->employee($company, (int) $input['employee_id']);
+            $employeeId = $employee->id;
+            $type = $this->validatedType($company, $input);
+            $summary = $this->summary($company, $employee, $input);
+            if ($type->code === 'vacation') {
+                $this->lockVacationBalance($employeeId);
+            }
+            $now = now(self::ZONE);
+            $id = DB::table('leave_requests')->insertGetId([
+                ...$this->requestValues($employee, $type, $input, $summary),
+                'request_no' => 'SOL-'.Str::ulid(), 'submitted_by_user_id' => $actor,
+                'submitted_at' => $now->toDateTimeString(), 'created_at' => $now->toDateTimeString(), 'updated_at' => $now->toDateTimeString(),
+                'approver_user_id' => $actor, 'state' => 'approved', 'decided_at' => $now->toDateTimeString(),
+            ]);
+            $this->saveRequestDays($id, $summary);
+            if ($type->code === 'vacation') {
+                $this->chargeVacation($id, $employeeId, $summary['total'], $actor, $now);
+            }
+            $this->audit->record($actor, 'leave_request', $id, 'submitted', null, ['state' => 'approved', 'approver_user_id' => $actor]);
+
+            return (int) $id;
+        });
+
+        return to_route('admin.leave.show', $id)->with('success', 'Solicitud registrada y aprobada.');
+    }
+
+    private function validatedRequest(Request $request): array
+    {
         $input = $request->validate([...$this->rangeRules(),
             'request_type_id' => ['required', 'integer', 'min:1'], 'reason_id' => ['required', 'integer', 'min:1'],
             'approver_user_id' => ['prohibited'],
@@ -104,41 +137,57 @@ final class LeaveRequestController extends Controller
         if ($input['start_date'] === $input['end_date'] && isset($input['start_time'], $input['end_time']) && $input['end_time'] <= $input['start_time']) {
             throw ValidationException::withMessages(['end_time' => 'La hora final debe ser posterior a la hora inicial.']);
         }
-        $company = $this->company->id();
-        $id = DB::transaction(function () use ($input, $company, $actor): int {
-            $employee = $this->employee($company, (int) $input['employee_id']);
-            $employeeId = $employee->id;
-            $type = DB::table('leave_request_types')->where('company_id', $company)->where('id', $input['request_type_id'])->first();
-            if (! $type || ! DB::table('leave_reasons')->where('request_type_id', $type->id)->where('id', $input['reason_id'])->where('active', true)->exists()) {
-                throw ValidationException::withMessages(['reason_id' => 'Seleccione un subtipo válido para esta solicitud.']);
-            }
-            $summary = $this->summary($company, $employee, $input);
-            if ($type->code === 'vacation') {
-                $this->lockVacationBalance($employeeId);
-            }
-            $now = now(self::ZONE);
-            $id = DB::table('leave_requests')->insertGetId([
-                'request_no' => 'SOL-'.Str::ulid(), 'submitted_by_user_id' => $actor,
-                'submitted_at' => $now->toDateTimeString(), 'created_at' => $now->toDateTimeString(), 'updated_at' => $now->toDateTimeString(),
-                'employee_id' => $employeeId, 'employee_name' => $employee->name, 'position_name' => $employee->position,
-                'area_name' => $employee->area, 'branch_id' => $employee->branch_id, 'branch_name' => $employee->branch,
-                'request_type_id' => $type->id, 'reason_id' => $input['reason_id'], 'approver_user_id' => $actor,
-                'start_date' => $input['start_date'], 'end_date' => $input['end_date'], 'start_time' => $input['start_time'] ?? null, 'end_time' => $input['end_time'] ?? null,
-                'applicant_comment' => $input['applicant_comment'] ?? null, 'state' => 'approved', 'decided_at' => $now->toDateTimeString(),
-                'requested_days' => $summary['total'], 'calendar_summary' => json_encode($summary, JSON_THROW_ON_ERROR),
-            ]);
-            DB::table('leave_request_days')->insert(array_map(fn (array $day) => [
+
+        return $input;
+    }
+
+    private function validatedType(int $company, array $input, ?object $record = null): object
+    {
+        $type = DB::table('leave_request_types')->where('company_id', $company)->where('id', $input['request_type_id'])->first();
+        $reason = DB::table('leave_reasons')->where('request_type_id', $input['request_type_id'])->where('id', $input['reason_id']);
+        if ($record === null || (int) $input['reason_id'] !== (int) $record->reason_id) {
+            $reason->where('active', true);
+        }
+        if (! $type || ! $reason->exists()) {
+            throw ValidationException::withMessages(['reason_id' => 'Seleccione un subtipo válido para esta solicitud.']);
+        }
+
+        return $type;
+    }
+
+    private function requestValues(object $employee, object $type, array $input, array $summary): array
+    {
+        return [
+            'employee_id' => $employee->id, 'employee_name' => $employee->name, 'position_name' => $employee->position,
+            'area_name' => $employee->area, 'branch_id' => $employee->branch_id, 'branch_name' => $employee->branch,
+            'request_type_id' => $type->id, 'reason_id' => (int) $input['reason_id'],
+            'start_date' => $input['start_date'], 'end_date' => $input['end_date'],
+            'start_time' => isset($input['start_time']) ? $input['start_time'].':00' : null,
+            'end_time' => isset($input['end_time']) ? $input['end_time'].':00' : null,
+            'applicant_comment' => $input['applicant_comment'] ?? null,
+            'requested_days' => $summary['total'], 'calendar_summary' => json_encode($summary, JSON_THROW_ON_ERROR),
+        ];
+    }
+
+    private function saveRequestDays(int $id, array $summary, bool $replace = false): void
+    {
+        $days = collect($summary['days'])->reject(fn (array $day) => $day['portion'] === 'excluded');
+        if (! $replace) {
+            DB::table('leave_request_days')->insert($days->map(fn (array $day) => [
                 'request_id' => $id, 'work_date' => $day['date'], 'portion' => $day['portion'], 'charge_days' => $day['charge'],
-            ], array_values(array_filter($summary['days'], fn (array $day) => $day['portion'] !== 'excluded'))));
-            if ($type->code === 'vacation') {
-                $this->chargeVacation($id, $employeeId, $summary['total'], $actor, $now);
-            }
-            $this->audit->record($actor, 'leave_request', $id, 'submitted', null, ['state' => 'approved', 'approver_user_id' => $actor]);
+            ])->values()->all());
 
-            return (int) $id;
-        });
+            return;
+        }
 
-        return to_route('admin.leave.show', $id)->with('success', 'Solicitud registrada y aprobada.');
+        $obsolete = DB::table('leave_request_days')->where('request_id', $id)->whereNotIn('work_date', $days->pluck('date'));
+        DB::table('vacation_ledger')->whereIn('request_day_id', (clone $obsolete)->select('id'))->update(['request_day_id' => null]);
+        $obsolete->delete();
+        foreach ($days as $day) {
+            DB::table('leave_request_days')->updateOrInsert(['request_id' => $id, 'work_date' => $day['date']], [
+                'portion' => $day['portion'], 'charge_days' => $day['charge'],
+            ]);
+        }
     }
 
     public function show(Request $request, int $id): View
@@ -155,6 +204,9 @@ final class LeaveRequestController extends Controller
         abort_unless($record !== null, 404);
         $summary = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR);
         $allowed = $this->canDecide($request, $record);
+        $lastEdit = DB::table('audit_logs as log')->leftJoin('users as editor', 'editor.id', '=', 'log.actor_user_id')
+            ->where('log.entity_type', 'leave_request')->where('log.entity_id', $id)->where('log.action', 'edited')
+            ->orderByDesc('log.id')->first(['editor.name', 'log.created_at']);
         unset($record->calendar_summary, $record->approver_user_id);
 
         return view('admin.leave.show', [
@@ -162,7 +214,124 @@ final class LeaveRequestController extends Controller
                 'days' => $summary['days'], 'missing_years' => $summary['missing_years']],
             'canDecide' => $record->state === 'requested' && $allowed,
             'canCancel' => $record->state === 'approved' && $allowed,
+            'lastEdit' => $lastEdit,
+            'lastEditedAt' => $lastEdit ? CarbonImmutable::parse($lastEdit->created_at, 'UTC')->setTimezone(self::ZONE)->toDateTimeString() : null,
         ]);
+    }
+
+    public function edit(int $id): View
+    {
+        $company = $this->company->id();
+        $record = $this->editableRequest($company, $id);
+        $summary = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR);
+
+        return view('admin.leave.create', [
+            'editing' => $record,
+            'types' => $this->types($company, (int) $record->reason_id),
+            'approverName' => DB::table('users')->where('id', $record->approver_user_id)->value('name'),
+            'today' => now(self::ZONE)->toDateString(),
+            'initialHalfDays' => $this->halfDays($summary),
+        ]);
+    }
+
+    public function previewEdit(Request $request, int $id): JsonResponse
+    {
+        $company = $this->company->id();
+        $record = $this->editableRequest($company, $id);
+        $input = $request->validate($this->rangeRules());
+        $employee = $this->editedEmployee($company, $record, (int) $input['employee_id']);
+
+        return response()->json($this->editedSummary($company, $record, $employee, $input));
+    }
+
+    public function update(Request $request, int $id): RedirectResponse
+    {
+        $company = $this->company->id();
+        $actor = $request->user()->id;
+        $input = $this->validatedRequest($request);
+        DB::transaction(function () use ($company, $id, $actor, $input): void {
+            $record = $this->editableRequest($company, $id, lock: true);
+            $employee = $this->editedEmployee($company, $record, (int) $input['employee_id']);
+            $type = $this->validatedType($company, $input, $record);
+            $summary = $this->editedSummary($company, $record, $employee, $input);
+            $values = $this->requestValues($employee, $type, $input, $summary);
+            $before = array_intersect_key((array) $record, $values);
+            $calendarChanged = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR) != $summary;
+            if (! $calendarChanged) {
+                $values['calendar_summary'] = $record->calendar_summary;
+            }
+            if (array_replace($before, $values) === $before) {
+                return;
+            }
+
+            $now = now(self::ZONE);
+            $wasVacation = $record->state === 'approved' && $record->type_code === 'vacation';
+            $isVacation = $record->state === 'approved' && $type->code === 'vacation';
+            $employeeChanged = $employee->id !== $record->employee_id;
+            if ($wasVacation !== $isVacation || ($wasVacation && ($employeeChanged || $record->requested_days !== $summary['total']))) {
+                $employees = array_unique(array_filter([$wasVacation ? $record->employee_id : null, $isVacation ? $employee->id : null]));
+                sort($employees);
+                foreach ($employees as $employeeId) {
+                    $this->lockVacationBalance($employeeId);
+                }
+                if ($wasVacation) {
+                    $this->reverseVacationCharges($id, $record->employee_id, $actor, $now, 'leave_edited');
+                }
+                if ($isVacation) {
+                    $this->chargeVacation($id, $employee->id, $summary['total'], $actor, $now, 'leave-edit:'.Str::ulid());
+                }
+            }
+
+            DB::table('leave_requests')->where('id', $id)->update([...$values, 'updated_at' => $now->toDateTimeString()]);
+            if ($calendarChanged || $employeeChanged) {
+                $this->saveRequestDays($id, $summary, replace: true);
+            }
+            $this->audit->record($actor, 'leave_request', $id, 'edited', $before, $values);
+        });
+
+        return to_route('admin.leave.show', $id)->with('success', 'Solicitud actualizada.');
+    }
+
+    private function editableRequest(int $company, int $id, bool $lock = false): object
+    {
+        $query = $this->requests($company)->where('r.id', $id);
+        if ($lock) {
+            $query->lock('for update of r');
+        }
+        $record = $query->first(['r.*', 't.code as type_code']);
+        abort_if($record === null || ! in_array($record->state, self::EDITABLE_STATES, true), 404);
+
+        return $record;
+    }
+
+    private function editedEmployee(int $company, object $record, int $employeeId): object
+    {
+        if ($employeeId !== (int) $record->employee_id) {
+            return $this->employee($company, $employeeId);
+        }
+
+        return (object) [
+            'id' => $record->employee_id, 'name' => $record->employee_name, 'position' => $record->position_name,
+            'area' => $record->area_name, 'branch_id' => $record->branch_id, 'branch' => $record->branch_name,
+        ];
+    }
+
+    private function editedSummary(int $company, object $record, object $employee, array $input): array
+    {
+        $saved = json_decode($record->calendar_summary, true, flags: JSON_THROW_ON_ERROR);
+        $halfDays = $input['half_days'] ?? [];
+        sort($halfDays);
+        if ($record->employee_id === $employee->id && $record->start_date === $input['start_date']
+            && $record->end_date === $input['end_date'] && $halfDays === $this->halfDays($saved)) {
+            return $saved;
+        }
+
+        return $this->summary($company, $employee, $input);
+    }
+
+    private function halfDays(array $summary): array
+    {
+        return collect($summary['days'])->where('portion', 'half')->pluck('date')->sort()->values()->all();
     }
 
     public function vacationSlip(Request $request, int $id, VacationSlip $slip): Response
@@ -230,19 +399,7 @@ final class LeaveRequestController extends Controller
             $now = now(self::ZONE);
             if ($record->type_code === 'vacation') {
                 $this->lockVacationBalance($record->employee_id);
-                $charges = DB::table('vacation_ledger as charge')->where('charge.employee_id', $record->employee_id)
-                    ->where('charge.request_id', $id)->where('charge.entry_type', 'leave_approved')->where('charge.delta_days', '<', 0)
-                    ->whereNotExists(fn (Builder $query) => $query->from('vacation_ledger as reversal')
-                        ->whereColumn('reversal.reversed_entry_id', 'charge.id'))
-                    ->get(['charge.id', 'charge.delta_days', 'charge.grant_id', 'charge.request_day_id']);
-                foreach ($charges as $charge) {
-                    DB::table('vacation_ledger')->insert([
-                        'employee_id' => $record->employee_id, 'request_id' => $id, 'entry_date' => $now->toDateString(),
-                        'recorded_at' => now('UTC'), 'entry_type' => 'leave_cancelled', 'delta_days' => ltrim($charge->delta_days, '-'),
-                        'grant_id' => $charge->grant_id, 'request_day_id' => $charge->request_day_id,
-                        'reversed_entry_id' => $charge->id, 'source_key' => 'leave-cancellation:'.$charge->id, 'actor_user_id' => $actor,
-                    ]);
-                }
+                $this->reverseVacationCharges($id, $record->employee_id, $actor, $now, 'leave_cancelled');
             }
 
             DB::table('leave_requests')->where('id', $id)->update([
@@ -259,11 +416,29 @@ final class LeaveRequestController extends Controller
         abort_unless(DB::table('employees')->where('id', $employee)->lockForUpdate()->first(['id']) !== null, 404);
     }
 
-    private function chargeVacation(int $id, int $employee, string $days, int $actor, DateTimeInterface $now): void
+    private function reverseVacationCharges(int $id, int $employee, int $actor, DateTimeInterface $now, string $entryType): void
+    {
+        $charges = DB::table('vacation_ledger as charge')->where('charge.employee_id', $employee)
+            ->where('charge.request_id', $id)->where('charge.entry_type', 'leave_approved')->where('charge.delta_days', '<', 0)
+            ->whereNotExists(fn (Builder $query) => $query->from('vacation_ledger as reversal')
+                ->whereColumn('reversal.reversed_entry_id', 'charge.id'))
+            ->get(['charge.id', 'charge.delta_days', 'charge.grant_id', 'charge.request_day_id']);
+        foreach ($charges as $charge) {
+            $prefix = $entryType === 'leave_cancelled' ? 'leave-cancellation:' : 'leave-edit-reversal:';
+            DB::table('vacation_ledger')->insert([
+                'employee_id' => $employee, 'request_id' => $id, 'entry_date' => $now->format('Y-m-d'),
+                'recorded_at' => now('UTC'), 'entry_type' => $entryType, 'delta_days' => ltrim($charge->delta_days, '-'),
+                'grant_id' => $charge->grant_id, 'request_day_id' => $charge->request_day_id,
+                'reversed_entry_id' => $charge->id, 'source_key' => $prefix.$charge->id, 'actor_user_id' => $actor,
+            ]);
+        }
+    }
+
+    private function chargeVacation(int $id, int $employee, string $days, int $actor, DateTimeInterface $now, ?string $sourceKey = null): void
     {
         DB::table('vacation_ledger')->insert([
             'employee_id' => $employee, 'request_id' => $id, 'entry_date' => $now->format('Y-m-d'), 'recorded_at' => now('UTC'),
-            'entry_type' => 'leave_approved', 'delta_days' => '-'.$days, 'source_key' => 'leave-approval:'.$id,
+            'entry_type' => 'leave_approved', 'delta_days' => '-'.$days, 'source_key' => $sourceKey ?? 'leave-approval:'.$id,
             'actor_user_id' => $actor,
         ]);
     }
@@ -281,10 +456,11 @@ final class LeaveRequestController extends Controller
             ->where('t.company_id', $company)->whereNotNull('r.calendar_summary');
     }
 
-    private function types(int $company): array
+    private function types(int $company, ?int $includedReason = null): array
     {
         $types = DB::table('leave_request_types')->where('company_id', $company)->orderBy('id')->get(['id', 'name']);
-        $reasons = DB::table('leave_reasons')->whereIn('request_type_id', $types->pluck('id'))->where('active', true)
+        $reasons = DB::table('leave_reasons')->whereIn('request_type_id', $types->pluck('id'))
+            ->where(fn (Builder $query) => $query->where('active', true)->orWhere('id', $includedReason))
             ->orderBy('id')->get(['id', 'name', 'request_type_id'])->groupBy('request_type_id');
 
         return $types->map(fn (object $type) => [...(array) $type, 'reasons' => $reasons->get($type->id, collect())->map(fn (object $reason) => ['id' => $reason->id, 'name' => $reason->name])])->all();

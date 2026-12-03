@@ -131,6 +131,77 @@ final class MonthlyPayrollPeriod
         $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
     }
 
+    /** Synchronizes changed defaults while the employee save holds the company lock. */
+    public function syncEmployeeAdvance(int $companyId, int $employeeId, int $actor, array $before, array $after): void
+    {
+        $fields = [];
+        if ($before['advance_flag'] !== $after['advance_flag']) {
+            $fields[] = 'advance_flag';
+        }
+        if ($before['default_advance'] !== $after['default_advance']) {
+            $fields[] = 'advance';
+        }
+        if ($fields === []) {
+            return;
+        }
+
+        $now = CarbonImmutable::now(self::ZONE);
+        $current = $now->startOfMonth();
+        $previous = $current->subMonth();
+        $first = $now->greaterThan($this->deadline($previous)) ? $current : $previous;
+        $records = DB::table('monthly_payroll_inputs as i')->join('payroll_periods as p', 'p.id', '=', 'i.period_id')
+            ->where('p.company_id', $companyId)->where('p.status', 'OPEN')->where('i.employee_id', $employeeId)
+            ->whereBetween('p.period_start', [$first->toDateString(), $current->toDateString()])
+            ->get(['i.id', 'i.period_id', 'i.inputs']);
+        foreach ($records as $record) {
+            $prior = json_decode($record->inputs, true, flags: JSON_THROW_ON_ERROR);
+            $inputs = array_diff_key($prior, array_flip($fields));
+            if ($inputs === $prior) {
+                continue;
+            }
+
+            DB::table('monthly_payroll_inputs')->where('id', $record->id)->update(['inputs' => json_encode($inputs, JSON_THROW_ON_ERROR)]);
+            $key = ['period_id' => $record->period_id, 'employee_id' => $employeeId];
+            $this->audit->record($actor, 'monthly_payroll_input', $record->id, 'sync_employee_advance', $key + $prior, $key + $inputs);
+        }
+    }
+
+    /** @return array<int, string> */
+    public function excludedEmployees(int $companyId, CarbonImmutable $start): array
+    {
+        $periodId = $this->period($companyId, $start)->value('id');
+        if ($periodId === null) {
+            return [];
+        }
+
+        return $this->employees($companyId, $start)
+            ->whereExists($this->employeeExclusions($periodId))
+            ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
+            ->select('e.id')
+            ->selectRaw("concat(e.employee_code, ' · ', coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name))) as label")
+            ->orderBy('label')->pluck('label', 'e.id')->all();
+    }
+
+    public function setEmployeeExcluded(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, bool $excluded): void
+    {
+        DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $excluded): void {
+            $period = $this->lockOpenPeriod($companyId, $start);
+            if (! $this->employees($companyId, $start)->where('e.id', $employeeId)->exists()) {
+                $this->reject('El empleado no corresponde a esta planilla.');
+            }
+
+            $key = ['period_id' => $period->id, 'employee_id' => $employeeId];
+            $records = DB::table('payroll_employee_exclusions');
+            $changed = $excluded ? $records->insertOrIgnore($key) : $records->where($key)->delete();
+            if ($changed === 0) {
+                $this->reject($excluded ? 'El empleado ya fue quitado de esta planilla.' : 'El empleado no está en la lista de quitados de esta planilla.');
+            }
+
+            $this->audit->record($actor, 'payroll_period', $period->id, $excluded ? 'exclude_employee' : 'restore_employee',
+                ['employee_id' => $employeeId, 'excluded' => ! $excluded], ['employee_id' => $employeeId, 'excluded' => $excluded]);
+        });
+    }
+
     public function importCommissions(UploadedFile $file, int $companyId, CarbonImmutable $start, int $actor): void
     {
         ['sheet' => $sheet, 'rows' => $rows] = $this->commissionWorkbook->read($file->getPathname());
@@ -213,7 +284,8 @@ final class MonthlyPayrollPeriod
     {
         DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $data, $fields): void {
             $period = $this->lockOpenPeriod($companyId, $start);
-            abort_unless($this->employees($companyId, $start)->where('e.id', $employeeId)->exists(), 404);
+            abort_unless($this->employees($companyId, $start)->whereNotExists($this->employeeExclusions($period->id))
+                ->where('e.id', $employeeId)->exists(), 404);
             $records = DB::table('monthly_payroll_inputs');
             $key = ['period_id' => $period->id, 'employee_id' => $employeeId];
             $before = (clone $records)->where($key)->first();
@@ -256,8 +328,9 @@ final class MonthlyPayrollPeriod
     public function saveProfile(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, array $data): void
     {
         DB::transaction(function () use ($companyId, $start, $employeeId, $actor, $data): void {
-            $this->lockOpenPeriod($companyId, $start);
-            abort_unless($this->employees($companyId, $start)->where('e.id', $employeeId)->exists(), 404);
+            $period = $this->lockOpenPeriod($companyId, $start);
+            abort_unless($this->employees($companyId, $start)->whereNotExists($this->employeeExclusions($period->id))
+                ->where('e.id', $employeeId)->exists(), 404);
             $tiers = array_values(array_map(fn (array $tier): array => [
                 'threshold' => (string) BigDecimal::of((string) $tier['threshold'])->toScale(2),
                 'percent' => (string) BigDecimal::of((string) $tier['percent'])->toScale(4),
@@ -357,13 +430,18 @@ final class MonthlyPayrollPeriod
     private function employees(int $companyId, CarbonImmutable $start): Builder
     {
         return DB::table('employees as e')->where('e.company_id', $companyId)
-            ->where(fn (Builder $query) => $query->where('e.status', 'ACTIVE')
-                ->orWhereNotNull('e.termination_date')->orWhereNotNull('e.archived_at'))
+            ->where('e.status', 'ACTIVE')
             ->where(fn (Builder $query) => $query
                 ->whereDate('e.hire_date', '<=', $start->endOfMonth()->toDateString())
-                ->orWhere(fn (Builder $query) => $query->whereNull('e.hire_date')->where('e.status', 'ACTIVE')))
+                ->orWhereNull('e.hire_date'))
             ->where(fn (Builder $query) => $query->whereNull('e.termination_date')->orWhereDate('e.termination_date', '>=', $start->toDateString()))
             ->where(fn (Builder $query) => $query->whereNotNull('e.termination_date')->orWhereNull('e.archived_at')->orWhereDate('e.archived_at', '>=', $start->toDateString()));
+    }
+
+    private function employeeExclusions(?int $periodId): Builder
+    {
+        return DB::table('payroll_employee_exclusions as excluded')
+            ->where('excluded.period_id', $periodId)->whereColumn('excluded.employee_id', 'e.id');
     }
 
     /** @return array<string, mixed> */
@@ -389,6 +467,7 @@ final class MonthlyPayrollPeriod
             ->selectRaw("employee_id, batch_id, row_data_json->>'amount' as amount");
 
         $employees = $this->employees($companyId, $start)
+            ->whereNotExists($this->employeeExclusions($periodId))
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
             ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
             ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')

@@ -52,6 +52,7 @@
                                 'manual_adjustment', 'adjustment' => 'Ajuste',
                                 'leave_approved' => 'Vacaciones aprobadas',
                                 'leave_cancelled' => 'Devolución por cancelación',
+                                'leave_edited' => 'Devolución por edición',
                                 default => $movement->entry_type,
                             } }}</td>
                             <td>{{ $movement->delta_days > 0 ? '+' : '' }}{{ $movement->delta_days }}</td>

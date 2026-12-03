@@ -1,6 +1,11 @@
 <x-workforce.page :title="$request['request_no']">
     <x-slot name="actions">
         <x-workforce.leave-status :state="$request['state']" />
+        @if (in_array($request['state'], \App\Http\Controllers\Admin\LeaveRequestController::EDITABLE_STATES, true))
+            @can('leave.create')
+                <x-filament::button tag="a" :href="route('admin.leave.edit', $request['id'])">Editar solicitud</x-filament::button>
+            @endcan
+        @endif
         @if ($request['state'] === 'approved' && $request['type_code'] === 'vacation')
             <x-workforce.vacation-slip-button :request-id="$request['id']">Imprimir boleta</x-workforce.vacation-slip-button>
         @endif
@@ -14,9 +19,13 @@
     </x-slot>
     <x-filament::section heading="Detalle de la solicitud">
         <dl class="workforce-grid workforce-description">
-            @foreach (['employee_name' => 'Empleado', 'position_name' => 'Cargo', 'area_name' => 'Área', 'branch_name' => 'Sucursal', 'type_name' => 'Tipo', 'reason_name' => 'Motivo', 'approver_name' => 'Autorizador', 'submitted_at' => 'Registrada', 'start_date' => 'Desde', 'end_date' => 'Hasta', 'start_time' => 'Hora inicial', 'end_time' => 'Hora final', 'requested_days' => 'Días solicitados', 'applicant_comment' => 'Comentario de solicitud', 'approver_comment' => 'Comentario de aprobación'] as $field => $label)
+            @foreach (['employee_name' => 'Empleado', 'position_name' => 'Cargo', 'area_name' => 'Área', 'branch_name' => 'Sucursal', 'type_name' => 'Tipo', 'reason_name' => 'Motivo', 'approver_name' => 'Autorizador', 'submitted_at' => 'Registrada', 'start_date' => 'Desde', 'end_date' => 'Hasta', 'start_time' => 'Hora inicial', 'end_time' => 'Hora final', 'requested_days' => 'Días solicitados', 'applicant_comment' => 'Comentario de solicitud'] as $field => $label)
                 <div><dt>{{ $label }}</dt><dd>{{ $request[$field] ?? '—' }}</dd></div>
             @endforeach
+            @if ($lastEdit)
+                <div><dt>Última edición por</dt><dd>{{ $lastEdit->name ?? '—' }}</dd></div>
+                <div><dt>Fecha y hora de última edición</dt><dd>{{ $lastEditedAt }}</dd></div>
+            @endif
         </dl>
     </x-filament::section>
     <x-filament::section heading="Resumen guardado">

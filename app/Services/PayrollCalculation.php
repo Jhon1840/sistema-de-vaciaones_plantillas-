@@ -7,7 +7,7 @@ use Brick\Math\RoundingMode;
 
 final class PayrollCalculation
 {
-    public const CALCULATED_TOTALS = ['gross', 'deductions', 'net'];
+    public const CALCULATED_TOTALS = ['basic', 'gross', 'deductions', 'net'];
 
     public const BASE_DAYS = 30;
 
@@ -40,8 +40,7 @@ final class PayrollCalculation
     public function calculate(?string $salary, string $paidDays, array $inputs, string $seniorityBase, string $seniorityPercent, string $afpPercent, array $tiers, int $absenceDays, int $lateDays, int $monthWorkdays): array
     {
         $salary = BigDecimal::of($salary ?? '0');
-        $basic = isset($inputs['basic']) ? BigDecimal::of($inputs['basic'])
-            : $salary->multipliedBy($paidDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
+        $basic = $salary->multipliedBy($paidDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
         $seniority = isset($inputs['seniority']) ? BigDecimal::of($inputs['seniority'])
             : $this->percent(BigDecimal::of($seniorityBase)->multipliedBy(3), $seniorityPercent)->toScale(2, RoundingMode::HalfUp);
         $extra = isset($inputs['extra_pay']) ? BigDecimal::of($inputs['extra_pay'])

@@ -12,6 +12,11 @@
             @endif
         </div>
         <div class="workforce-actions">
+            @if ($hasExcludedEmployees)
+                <x-filament::button type="button" size="sm" icon="heroicon-o-user-plus" wire:click="mountAction('restoreEmployee')">
+                    Volver a agregar empleado
+                </x-filament::button>
+            @endif
             @can('payroll.report')
                 @if ($preview['closed_run_id'] && $preview['rows'])
                     <x-workforce.payroll-slips :run="$preview['closed_run_id']" :rows="$preview['rows']" />
@@ -141,6 +146,11 @@
                                             @include('livewire.payroll-cell-value')
                                             @if ($row['issues'])
                                                 <div class="workforce-muted">{{ implode(' · ', $row['issues']) }}</div>
+                                            @endif
+                                            @if ($canManageEmployees)
+                                                <x-filament::icon-button type="button" icon="heroicon-o-user-minus" color="danger" size="sm"
+                                                    :label="'Quitar a '.$row['cells']['name'].' de la planilla'" tooltip="Quitar de la planilla"
+                                                    wire:click="mountAction('excludeEmployee', { employee: {{ $row['employee_id'] }} })" />
                                             @endif
                                         </th>
                                     @else

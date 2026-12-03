@@ -15,6 +15,7 @@ use Filament\Actions\Concerns\InteractsWithActions;
 use Filament\Actions\Contracts\HasActions;
 use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Repeater;
+use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\ToggleButtons;
@@ -201,6 +202,52 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             });
     }
 
+    public function excludeEmployeeAction(): Action
+    {
+        return Action::make('excludeEmployee')->label('Quitar empleado')->color('danger')
+            ->authorize('payroll.edit')->requiresConfirmation()
+            ->modalHeading(fn (array $arguments): string => 'Quitar a '.$this->row($arguments)['cells']['name'])
+            ->modalDescription('El empleado saldrá de la planilla de este mes. Puedes volver a agregarlo con sus ajustes guardados.')
+            ->modalSubmitActionLabel('Quitar de la planilla')
+            ->action(function (array $arguments): void {
+                $this->changeEmployeeInclusion((int) ($arguments['employee'] ?? 0), excluded: true);
+            });
+    }
+
+    public function restoreEmployeeAction(): Action
+    {
+        return Action::make('restoreEmployee')->label('Volver a agregar empleado')
+            ->authorize('payroll.edit')
+            ->schema([
+                Select::make('employee')->label('Empleado quitado de esta planilla')->searchable()->required()
+                    ->options(function (): array {
+                        $payroll = app(MonthlyPayrollPeriod::class);
+
+                        return $payroll->excludedEmployees(app(OperatingCompany::class)->id(), $payroll->start($this->selectedMonth()));
+                    }),
+            ])
+            ->modalSubmitActionLabel('Agregar a la planilla')
+            ->action(function (array $data): void {
+                $this->changeEmployeeInclusion((int) $data['employee'], excluded: false);
+            });
+    }
+
+    private function changeEmployeeInclusion(int $employeeId, bool $excluded): void
+    {
+        Gate::authorize('payroll.edit');
+        $payroll = app(MonthlyPayrollPeriod::class);
+        try {
+            $payroll->setEmployeeExcluded(app(OperatingCompany::class)->id(), $payroll->start($this->selectedMonth()),
+                $employeeId, (int) auth()->id(), $excluded);
+        } catch (ValidationException $exception) {
+            Notification::make()->warning()->title($exception->getMessage())->send();
+
+            return;
+        }
+
+        Notification::make()->success()->title($excluded ? 'Empleado quitado de la planilla.' : 'Empleado agregado a la planilla.')->send();
+    }
+
     public function editCellAction(): Action
     {
         return Action::make('editCell')->authorize('payroll.edit')
@@ -303,6 +350,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
         $start = $payroll->start($this->month);
         $preview = $this->preview();
         $canSeeDetails = Gate::any(['payroll.report', 'payroll.edit', 'payroll.close']);
+        $canManageEmployees = $preview['status'] === 'open' && Gate::allows('payroll.edit');
         $branches = [];
         $rows = [];
         $advanceFilter = PayrollAdvanceFilter::tryFrom($this->advance);
@@ -327,6 +375,8 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             'commissionHistory' => Gate::allows('access.manage') ? $payroll->commissionHistory(app(OperatingCompany::class)->id(), $start) : [],
             'monthLabel' => $this->monthLabel(),
             'canSeeDetails' => $canSeeDetails,
+            'canManageEmployees' => $canManageEmployees,
+            'hasExcludedEmployees' => $canManageEmployees && $payroll->excludedEmployees(app(OperatingCompany::class)->id(), $start) !== [],
             'deadline' => $payroll->deadline($start)->format('d/m/Y'),
             'fingerprint' => $preview['status'] === 'open' ? $payroll->fingerprint($preview) : '',
             'columns' => GeneratedPayrollWorkbook::COLUMNS,

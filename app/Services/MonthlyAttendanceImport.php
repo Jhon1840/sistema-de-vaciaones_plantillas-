@@ -12,8 +12,6 @@ final class MonthlyAttendanceImport
 {
     public const ZONE = 'America/La_Paz';
 
-    private const MAX_ROWS = 300_000;
-
     public function __construct(private AttendanceWorkbook $workbook, private AttendanceDay $day) {}
 
     public function import(string $path, int $companyId, int $actor, string $period, ?string $cutoff, ?int $branchId = null): void
@@ -101,12 +99,13 @@ final class MonthlyAttendanceImport
 
         $count = $stored = 0;
         $batch = [];
-        foreach ($this->workbook->rows($path) as $event) {
-            if (++$count > self::MAX_ROWS) {
+        $period = substr($from, 0, 7);
+        foreach ($this->workbook->rows($path, $period) as $event) {
+            if (++$count > AttendanceWorkbook::MAX_ROWS) {
                 throw ValidationException::withMessages(['file' => 'El archivo supera las 300.000 filas por mes.']);
             }
             $date = substr($event['at'], 0, 10);
-            if (substr($date, 0, 7) !== substr($from, 0, 7)) {
+            if (substr($date, 0, 7) !== $period) {
                 $this->invalidRow($event['row'], 'la marcación pertenece a otro mes.');
             }
             if ($date > $through) {

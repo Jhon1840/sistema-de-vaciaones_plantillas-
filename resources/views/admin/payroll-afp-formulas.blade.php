@@ -5,7 +5,7 @@
 
     <x-filament::section>
         <div class="workforce-stack">
-            <p>En las planillas abiertas, los demás empleados usan Total ganado × {{ $defaultRate }} %.</p>
+            <p>En las planillas abiertas, la fórmula general es {{ $defaultFormula }}.</p>
             @if ($employees->isEmpty())
                 <p>No hay empleados con fórmulas especiales de AFP.</p>
             @else

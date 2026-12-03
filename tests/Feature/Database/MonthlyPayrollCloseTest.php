@@ -43,13 +43,13 @@ class MonthlyPayrollCloseTest extends TestCase
         $month = route('admin.payroll.month.show', '2026-12');
         $this->get($month)->assertOk()->assertSee($url.'?month=2026-12');
         $this->get($url.'?month=2026-12')->assertOk()->assertSee($month)->assertSee('Demo Ana')
-            ->assertSee('Total ganado × 2.71 % + (Bs 45,026.64 − Bs 13,000) × 1.15 %');
+            ->assertSee('Total ganado × 2.71 % + máx(Total ganado − Bs 13.000, 0) × 1.15 %');
         DB::table('companies')->where('id', $company)->update(['code' => 'OTHER']);
         config(['workforce.company_code' => 'OTHER']);
         $this->get($url)->assertOk()->assertDontSee('Demo Ana');
     }
 
-    public function test_afp_uses_the_employee_excel_formula_and_keeps_fixed_solidarity_amounts(): void
+    public function test_afp_applies_progressive_tiers_to_current_earnings_and_keeps_retiree_rate(): void
     {
         $this->freezeAt('2026-12-02 12:00:00');
         $admin = $this->administrativeUser();
@@ -57,11 +57,15 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll = app(MonthlyPayrollPeriod::class);
         $month = $payroll->start('2026-12');
         $examples = [
-            ['009', '15000', '1906.50'],
+            ['009', '13000', '1652.30'],
+            ['009', '15000', '1929.50'],
+            ['009', '25000', '3315.50'],
+            ['009', '35000', '5275.50'],
+            ['009', '40337.73', '6934.47'],
             ['17', '45026.64', '3889.12'],
             ['56', '6666', '180.65'],
             ['69', '15000', '1929.50'],
-            ['40', '41141.72', '7184.35'],
+            ['40', '40337.73', '6934.47'],
         ];
         foreach ($examples as [$code, $salary, $expected]) {
             DB::table('employees')->where('id', $employee)->update(['employee_code' => $code]);
@@ -71,7 +75,7 @@ class MonthlyPayrollCloseTest extends TestCase
 
         DB::table('employees')->where('id', $employee)->update(['employee_code' => '69']);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', '10000');
-        $this->assertSame('1294.00', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        $this->assertSame('1271.00', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
         DB::table('companies')->where('id', $company)->update(['code' => 'OTHER']);
         $this->assertSame('1271.00', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
     }
@@ -224,9 +228,9 @@ class MonthlyPayrollCloseTest extends TestCase
         $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
         $this->assertSame('15000.00', $cells['basic']);
         $this->assertSame('15000.00', $cells['gross']);
-        $this->assertSame('1906.50', $cells['afp']);
-        $this->assertSame('2067.00', $cells['deductions']);
-        $this->assertSame('12933.00', $cells['net']);
+        $this->assertSame('1929.50', $cells['afp']);
+        $this->assertSame('2090.00', $cells['deductions']);
+        $this->assertSame('12910.00', $cells['net']);
         DB::table('monthly_payroll_inputs')->where('employee_id', $employee)->delete();
 
         $this->actingAs($admin)->get("/admin/employees/{$employee}/edit")->assertOk()

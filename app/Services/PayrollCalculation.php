@@ -19,24 +19,7 @@ final class PayrollCalculation
 
     private const LATCO_REDUCED_AFP_CODES = ['17', '56'];
 
-    // Fixed amounts used in the additional terms of the LATCO workbook's AE formulas.
-    private const LATCO_AFP_REFERENCES = [
-        '17' => '45026.64', // AE17
-        '19' => '17986.49', // AE18
-        '18' => '16867.58', // AE19
-        '69' => '15000', // AE20
-        '40' => '41141.72', // AE26
-        '50' => '50741.36', // AE30
-        '49' => '24174.85', // AE31
-        '60' => '15298', // AE38
-        '3' => '17313.31', // AE42
-        '26' => '22882.61', // AE44
-        '27' => '16705.59', // AE48
-        '37' => '15220.38', // AE59
-        '63' => '14454.14', // AE63
-        '41' => '22618.53', // AE75
-        '61' => '17233.02', // AE76
-    ];
+    private const AFP_TIERS = [13000 => '1.15', 25000 => '5.74', 35000 => '11.48'];
 
     public const MONTHLY_FIELDS = [
         'paid_days' => 'Días pagados',
@@ -90,10 +73,12 @@ final class PayrollCalculation
 
     private function afp(BigDecimal $gross, ?string $latcoEmployeeCode): BigDecimal
     {
-        $rule = $this->afpRule($latcoEmployeeCode);
-        $amount = $this->percent($gross, $rule['rate']);
-        foreach ($rule['terms'] as $threshold => $rate) {
-            $amount = $amount->plus($this->percent(BigDecimal::of($rule['reference'])->minus($threshold), $rate));
+        $amount = $this->percent($gross, $this->afpRate($latcoEmployeeCode));
+        foreach (self::AFP_TIERS as $threshold => $rate) {
+            $excess = $gross->minus($threshold);
+            if ($excess->isPositive()) {
+                $amount = $amount->plus($this->percent($excess, $rate));
+            }
         }
 
         return $amount->toScale(2, RoundingMode::HalfUp);
@@ -103,34 +88,26 @@ final class PayrollCalculation
     public function specialAfpFormulas(): array
     {
         $formulas = [];
-        foreach (array_unique([...array_keys(self::LATCO_AFP_REFERENCES), ...self::LATCO_REDUCED_AFP_CODES]) as $code) {
-            $rule = $this->afpRule((string) $code);
-            $formula = ['Total ganado × '.$rule['rate'].' %'];
-            foreach ($rule['terms'] as $threshold => $rate) {
-                $reference = number_format((float) $rule['reference'], 2);
-                $formula[] = '(Bs '.$reference.' − Bs '.number_format($threshold).') × '.$rate.' %';
-            }
-            $formulas[$code] = implode(' + ', $formula);
+        foreach (self::LATCO_REDUCED_AFP_CODES as $code) {
+            $formulas[$code] = $this->afpFormula($code);
         }
 
         return $formulas;
     }
 
-    /** @return array{rate: string, reference: string, terms: array<int, string>} */
-    private function afpRule(?string $code): array
+    public function afpFormula(?string $latcoEmployeeCode = null): string
     {
-        $reference = self::LATCO_AFP_REFERENCES[$code ?? ''] ?? null;
-        $terms = match (true) {
-            $reference === null => [],
-            in_array($code, ['17', '40', '50'], true) => [13000 => '1.15', 25000 => '5.74', 35000 => '11.48'],
-            default => [13000 => '1.15'],
-        };
+        $terms = ['Total ganado × '.$this->afpRate($latcoEmployeeCode).' %'];
+        foreach (self::AFP_TIERS as $threshold => $rate) {
+            $terms[] = 'máx(Total ganado − Bs '.number_format($threshold, 0, ',', '.').', 0) × '.$rate.' %';
+        }
 
-        return [
-            'rate' => in_array($code, self::LATCO_REDUCED_AFP_CODES, true) ? '2.71' : self::DEFAULT_AFP_PERCENT,
-            'reference' => $reference ?? '0',
-            'terms' => $terms,
-        ];
+        return implode(' + ', $terms);
+    }
+
+    private function afpRate(?string $latcoEmployeeCode): string
+    {
+        return in_array($latcoEmployeeCode, self::LATCO_REDUCED_AFP_CODES, true) ? '2.71' : self::DEFAULT_AFP_PERCENT;
     }
 
     private function percent(BigDecimal $amount, string $percent): BigDecimal

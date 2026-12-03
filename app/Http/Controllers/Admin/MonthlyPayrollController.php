@@ -99,7 +99,7 @@ final class MonthlyPayrollController extends Controller
         return response()->view('admin.payroll-afp-formulas', [
             'employees' => $employees,
             'formulas' => $formulas,
-            'defaultRate' => PayrollCalculation::DEFAULT_AFP_PERCENT,
+            'defaultFormula' => $calculation->afpFormula(),
             'back' => $month === null ? route('admin.payroll.index') : route('admin.payroll.month.show', $month),
         ], 200, ['Cache-Control' => 'private, no-store']);
     }

@@ -1,4 +1,11 @@
 <x-workforce.page title="Planillas mensuales">
+    @canany(['payroll.edit', 'payroll.report', 'payroll.close'])
+        <x-slot name="actions">
+            <x-filament::button tag="a" color="gray" :href="route('admin.payroll.afp-formulas')">
+                Fórmulas especiales de AFP
+            </x-filament::button>
+        </x-slot>
+    @endcanany
     <x-filament::section>
         <div class="workforce-table-wrap">
             <table class="workforce-table workforce-payroll-months">

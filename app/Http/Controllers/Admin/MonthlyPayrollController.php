@@ -8,6 +8,7 @@ use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
+use App\Services\PayrollCalculation;
 use App\Services\PayrollExcelOpeningView;
 use App\Services\PayrollSlip;
 use App\Services\PayrollWorkbookPreview;
@@ -80,6 +81,27 @@ final class MonthlyPayrollController extends Controller
         abort_unless($preview['rows'] !== [], 404);
 
         return $workbook->download($month, $preview['rows']);
+    }
+
+    public function afpFormulas(Request $request, OperatingCompany $company, PayrollCalculation $calculation): Response
+    {
+        abort_unless(Gate::any(['payroll.edit', 'payroll.report', 'payroll.close']), 403);
+        $month = $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? null;
+        $formulas = $calculation->specialAfpFormulas();
+        $employees = DB::table('employees as e')->join('companies as c', 'c.id', '=', 'e.company_id')
+            ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
+            ->where('e.company_id', $company->id())->where('c.code', PayrollCalculation::SPECIAL_AFP_COMPANY)
+            ->whereIn('e.employee_code', array_map('strval', array_keys($formulas)))
+            ->select('e.employee_code')
+            ->selectRaw("coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name)) as name")
+            ->orderBy('name')->orderBy('e.employee_code')->get();
+
+        return response()->view('admin.payroll-afp-formulas', [
+            'employees' => $employees,
+            'formulas' => $formulas,
+            'defaultRate' => PayrollCalculation::DEFAULT_AFP_PERCENT,
+            'back' => $month === null ? route('admin.payroll.index') : route('admin.payroll.month.show', $month),
+        ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
     public function monthHistory(string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response

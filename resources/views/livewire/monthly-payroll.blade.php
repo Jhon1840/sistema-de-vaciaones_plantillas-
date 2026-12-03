@@ -13,6 +13,9 @@
         </div>
         <div class="workforce-actions">
             @if ($canSeeDetails)
+                <x-filament::button tag="a" size="sm" color="gray" :href="route('admin.payroll.afp-formulas', ['month' => $month])">
+                    Fórmulas especiales de AFP
+                </x-filament::button>
                 <x-filament::button tag="a" size="sm" color="gray" icon="heroicon-o-clock" :href="route('admin.payroll.month.history', $month)">
                     Historial de ediciones
                 </x-filament::button>

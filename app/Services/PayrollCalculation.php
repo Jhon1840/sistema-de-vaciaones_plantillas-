@@ -15,6 +15,10 @@ final class PayrollCalculation
 
     public const DEFAULT_AFP_PERCENT = '12.71';
 
+    public const SPECIAL_AFP_COMPANY = 'LATCO';
+
+    private const LATCO_REDUCED_AFP_CODES = ['17', '56'];
+
     // Fixed amounts used in the additional terms of the LATCO workbook's AE formulas.
     private const LATCO_AFP_REFERENCES = [
         '17' => '45026.64', // AE17
@@ -86,20 +90,47 @@ final class PayrollCalculation
 
     private function afp(BigDecimal $gross, ?string $latcoEmployeeCode): BigDecimal
     {
-        // LATCO employee 56 uses the base-only formula from AE37.
-        $rate = in_array($latcoEmployeeCode, ['17', '56'], true) ? '2.71' : self::DEFAULT_AFP_PERCENT;
-        $amount = $this->percent($gross, $rate);
-        $fixedReference = self::LATCO_AFP_REFERENCES[$latcoEmployeeCode ?? ''] ?? null;
-        if ($fixedReference !== null) {
-            $reference = BigDecimal::of($fixedReference);
-            $amount = $amount->plus($this->percent($reference->minus(13000), '1.15'));
-            if (in_array($latcoEmployeeCode, ['17', '40', '50'], true)) {
-                $amount = $amount->plus($this->percent($reference->minus(25000), '5.74'))
-                    ->plus($this->percent($reference->minus(35000), '11.48'));
-            }
+        $rule = $this->afpRule($latcoEmployeeCode);
+        $amount = $this->percent($gross, $rule['rate']);
+        foreach ($rule['terms'] as $threshold => $rate) {
+            $amount = $amount->plus($this->percent(BigDecimal::of($rule['reference'])->minus($threshold), $rate));
         }
 
         return $amount->toScale(2, RoundingMode::HalfUp);
+    }
+
+    /** @return array<int|string, string> */
+    public function specialAfpFormulas(): array
+    {
+        $formulas = [];
+        foreach (array_unique([...array_keys(self::LATCO_AFP_REFERENCES), ...self::LATCO_REDUCED_AFP_CODES]) as $code) {
+            $rule = $this->afpRule((string) $code);
+            $formula = ['Total ganado × '.$rule['rate'].' %'];
+            foreach ($rule['terms'] as $threshold => $rate) {
+                $reference = number_format((float) $rule['reference'], 2);
+                $formula[] = '(Bs '.$reference.' − Bs '.number_format($threshold).') × '.$rate.' %';
+            }
+            $formulas[$code] = implode(' + ', $formula);
+        }
+
+        return $formulas;
+    }
+
+    /** @return array{rate: string, reference: string, terms: array<int, string>} */
+    private function afpRule(?string $code): array
+    {
+        $reference = self::LATCO_AFP_REFERENCES[$code ?? ''] ?? null;
+        $terms = match (true) {
+            $reference === null => [],
+            in_array($code, ['17', '40', '50'], true) => [13000 => '1.15', 25000 => '5.74', 35000 => '11.48'],
+            default => [13000 => '1.15'],
+        };
+
+        return [
+            'rate' => in_array($code, self::LATCO_REDUCED_AFP_CODES, true) ? '2.71' : self::DEFAULT_AFP_PERCENT,
+            'reference' => $reference ?? '0',
+            'terms' => $terms,
+        ];
     }
 
     private function percent(BigDecimal $amount, string $percent): BigDecimal

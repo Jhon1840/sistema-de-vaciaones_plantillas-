@@ -29,6 +29,26 @@ class MonthlyPayrollCloseTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_payroll_links_to_the_special_afp_formulas_for_the_operating_company(): void
+    {
+        $this->freezeAt('2026-12-02 12:00:00');
+        $admin = $this->administrativeUser();
+        [$company, $employee] = $this->opening($admin);
+        $url = route('admin.payroll.afp-formulas');
+        $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
+        $this->actingAs($admin)->get(route('admin.payroll.index'))->assertOk()->assertSee($url);
+        $this->get($url)->assertOk()->assertSee('No hay empleados con fórmulas especiales de AFP.');
+
+        DB::table('employees')->where('id', $employee)->update(['employee_code' => '17']);
+        $month = route('admin.payroll.month.show', '2026-12');
+        $this->get($month)->assertOk()->assertSee($url.'?month=2026-12');
+        $this->get($url.'?month=2026-12')->assertOk()->assertSee($month)->assertSee('Demo Ana')
+            ->assertSee('Total ganado × 2.71 % + (Bs 45,026.64 − Bs 13,000) × 1.15 %');
+        DB::table('companies')->where('id', $company)->update(['code' => 'OTHER']);
+        config(['workforce.company_code' => 'OTHER']);
+        $this->get($url)->assertOk()->assertDontSee('Demo Ana');
+    }
+
     public function test_afp_uses_the_employee_excel_formula_and_keeps_fixed_solidarity_amounts(): void
     {
         $this->freezeAt('2026-12-02 12:00:00');

@@ -622,7 +622,7 @@ final class MonthlyPayrollPeriod
             $issues[] = 'Falta la fecha de ingreso';
         }
         $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance],
-            $seniorityPercent ?? '0', $employee->company_code === 'LATCO' ? $employee->employee_code : null,
+            $seniorityPercent ?? '0', $employee->company_code === PayrollCalculation::SPECIAL_AFP_COMPANY ? $employee->employee_code : null,
             (int) $employee->absences, (int) $employee->late, $monthWorkdays);
 
         return [

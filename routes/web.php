@@ -40,6 +40,7 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::post('leave/{id}/decision', [LeaveRequestController::class, 'decide'])->whereNumber('id')->can('leave.decide')->name('leave.decide');
     Route::post('leave/{id}/cancel', [LeaveRequestController::class, 'cancel'])->whereNumber('id')->can('leave.decide')->name('leave.cancel');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
+    Route::get('payroll/afp-formulas', [MonthlyPayrollController::class, 'afpFormulas'])->can('payroll.view')->name('payroll.afp-formulas');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
     Route::get('payroll/month/{month}', [MonthlyPayrollController::class, 'month'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.show');

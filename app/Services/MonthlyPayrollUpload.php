@@ -71,7 +71,7 @@ final class MonthlyPayrollUpload
         });
     }
 
-    public function import(UploadedFile $file, int $companyId, int $actorId, string $month, bool $systemOpening = false): int
+    public function import(UploadedFile $file, int $companyId, int $actorId, string $month, bool $systemOpening = false, bool $historical = false): int
     {
         ['sheet' => $sourceSheet, 'rows' => $rows] = $this->workbook->read($file->getPathname());
         $sourcePath = null;
@@ -79,12 +79,12 @@ final class MonthlyPayrollUpload
         $contents = $file->getContent();
 
         try {
-            return DB::transaction(function () use ($file, $companyId, $actorId, $rows, $sourceSheet, $start, $contents, $systemOpening, &$sourcePath): int {
+            return DB::transaction(function () use ($file, $companyId, $actorId, $rows, $sourceSheet, $start, $contents, $systemOpening, $historical, &$sourcePath): int {
                 $company = DB::table('companies')->where('active', true)->lockForUpdate()->find($companyId);
                 if (! $company) {
                     $this->reject('La empresa no está disponible.');
                 }
-                if (! $systemOpening && $this->openingBatch($companyId) !== null) {
+                if (! $systemOpening && ! $historical && $this->openingBatch($companyId) !== null) {
                     $this->reject('La empresa ya tiene una carga inicial de planillas.');
                 }
 
@@ -128,7 +128,7 @@ final class MonthlyPayrollUpload
                         }
                         $employee = $matches->first();
                     }
-                    if ($employee?->archived_at !== null) {
+                    if (! $historical && $employee?->archived_at !== null) {
                         $this->reject("Fila {$row['row_number']}: el empleado está archivado.");
                     }
                     if (mb_strlen($row['ci']) > 60 || mb_strlen($row['branch']) > 150) {
@@ -148,22 +148,26 @@ final class MonthlyPayrollUpload
                         'document_type' => 'CI', 'identity_document' => $row['ci'],
                         'first_name' => mb_substr($row['full_name'], 0, 100), 'first_surname' => '',
                         'hire_date' => $row['hire_date'], 'seniority_date' => $row['hire_date'],
-                        'status' => 'ACTIVE', 'created_at' => now(), 'updated_at' => now(),
+                        'status' => $historical ? 'INACTIVE' : 'ACTIVE',
+                        'archived_at' => $historical ? now('UTC') : null,
+                        'created_at' => now(), 'updated_at' => now(),
                     ]);
                     if (isset($confirmedEmployees[$employeeId])) {
                         $this->reject("Fila {$row['row_number']}: el empleado ya aparece en esta carga.");
                     }
                     $confirmedEmployees[$employeeId] = true;
-                    foreach (['nationality', 'date_of_birth'] as $field) {
-                        if ($row[$field] !== null) {
-                            DB::table('employees')->where('id', $employeeId)->whereNull($field)->update([$field => $row[$field]]);
+                    if (! $historical || $employee === null) {
+                        foreach (['nationality', 'date_of_birth'] as $field) {
+                            if ($row[$field] !== null) {
+                                DB::table('employees')->where('id', $employeeId)->whereNull($field)->update([$field => $row[$field]]);
+                            }
                         }
+                        DB::table('employee_profiles')->insertOrIgnore([
+                            'employee_id' => $employeeId, 'branch_id' => $branchId, 'full_name' => mb_substr($row['full_name'], 0, 255),
+                        ]);
+                        DB::table('employee_profiles')->where('employee_id', $employeeId)->whereNull('branch_id')
+                            ->update(['branch_id' => $branchId]);
                     }
-                    DB::table('employee_profiles')->insertOrIgnore([
-                        'employee_id' => $employeeId, 'branch_id' => $branchId, 'full_name' => mb_substr($row['full_name'], 0, 255),
-                    ]);
-                    DB::table('employee_profiles')->where('employee_id', $employeeId)->whereNull('branch_id')
-                        ->update(['branch_id' => $branchId]);
 
                     $sourceRowId = DB::table('import_rows')->insertGetId([
                         'batch_id' => $batchId, 'row_number' => $row['row_number'], 'external_key' => $code ?? $row['ci'],

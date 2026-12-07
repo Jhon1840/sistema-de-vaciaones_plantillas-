@@ -63,7 +63,7 @@ final class MonthlyPayrollWorkbook
                         $hasAdvanceFlag = $offset === 1 && mb_strtoupper($this->text($cells[2] ?? null)) === 'ANTICIPO';
                         $hasAbsenceDiscount = $offset === 1 && in_array(
                             mb_strtoupper($this->text($cells[self::ABSENCE_DISCOUNT_COLUMN] ?? null)),
-                            [GeneratedPayrollWorkbook::COLUMNS['absence_discount'], 'DESCUENTO POR DÍAS'],
+                            [GeneratedPayrollWorkbook::COLUMNS['absence_discount'], 'DESCUENTO POR DÍAS', 'DESCUENTOS POR FALTAS'],
                             true,
                         );
                         $hasNationality = $offset !== null && mb_strtoupper($this->text($cells[8 + $offset] ?? null)) === 'NAC.';

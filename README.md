@@ -50,9 +50,12 @@ Monta estos Excel de forma privada y de solo lectura en `resources/excel` antes 
 - `EMPLEADOS LATCO.xlsx`
 - `Saldo de vacaciones.xlsx`
 - `PLANILLA DE SUELDOS DATA PLANA (1).xlsx`
+- `FORMATO PLANILLA DE SUELDOS SEPTEIMBRE.xlsx`
 - `HORARIO Y FERIADOS POR SUCURSAL.xlsx`
 
-Con `APP_ENV=production`, `APP_DEBUG=false` y `WORKFORCE_COMPANY_CODE=LATCO`, las migraciones cargan el padrón, los saldos de apertura, el calendario por sucursal, el historial cerrado de octubre de 2026 y la base de noviembre. Conserva `storage/app/private` en almacenamiento persistente para poder descargar el Excel de octubre.
+Con `APP_ENV=production`, `APP_DEBUG=false` y `WORKFORCE_COMPANY_CODE=LATCO`, las migraciones cargan el padrón, los saldos de apertura, el calendario por sucursal, el historial cerrado de septiembre y octubre de 2026 y la base de noviembre. Conserva `storage/app/private` en almacenamiento persistente para poder descargar ambos Excel originales.
+
+Para agregar septiembre a una instalación existente, monta `resources/excel/FORMATO PLANILLA DE SUELDOS SEPTEIMBRE.xlsx` antes de ejecutar `php artisan migrate --force` con la nueva versión. El período queda cerrado y disponible en Planillas con los valores del archivo original.
 
 El archivo `compose.yaml` está configurado para desarrollo local. En producción, usa las credenciales, la clave de aplicación y el almacenamiento del despliegue. Crea el primer administrador con `php artisan access:bootstrap correo@ejemplo.com --create`.
 

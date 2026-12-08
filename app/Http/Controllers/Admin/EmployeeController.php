@@ -168,7 +168,7 @@ final class EmployeeController extends Controller
                 'phone' => ['nullable', 'string', 'max:80'],
                 'email' => ['nullable', 'string', 'max:255'],
                 'address' => ['nullable', 'string', 'max:255'],
-                'reported_salary' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
+                'reported_salary' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', DB::table('companies')->where('id', $companyId)->where('code', 'LATCO')->exists() ? 'decimal:0,4' : 'decimal:0,2'],
                 'advance_flag' => ['required', 'string', Rule::in(array_keys(GeneratedPayrollWorkbook::ADVANCE_OPTIONS))],
                 'default_advance' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'],
             ];

@@ -56,26 +56,27 @@ final class PayrollCalculation
      * @param  array<string, mixed>  $inputs
      * @return array<string, string|int>
      */
-    public function calculate(?string $salary, string $paidDays, array $inputs, string $seniorityPercent, ?string $latcoEmployeeCode, int $absenceDays, int $lateDays, int $monthWorkdays): array
+    public function calculate(?string $salary, string $paidDays, array $inputs, string $seniorityPercent, ?string $latcoEmployeeCode, int $absenceDays, int $lateDays, int $monthWorkdays, bool $approvedPrecision = false): array
     {
+        $scale = $approvedPrecision ? 14 : 2;
         $salary = BigDecimal::of($salary ?? '0');
-        $basic = $salary->multipliedBy($paidDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
+        $basic = $salary->multipliedBy($paidDays)->dividedBy(self::BASE_DAYS, $scale, RoundingMode::HalfUp);
         $seniority = $this->percent(BigDecimal::of(self::SENIORITY_MINIMUM_SALARY)->multipliedBy(3), $seniorityPercent)
             ->toScale(2, RoundingMode::HalfUp);
         $extra = isset($inputs['extra_pay']) ? BigDecimal::of($inputs['extra_pay'])
             : $salary->multipliedBy($inputs['extra_hours'] ?? '0')->multipliedBy(2)
-                ->dividedBy(BigDecimal::of($inputs['worked_days'] ?? self::BASE_DAYS)->multipliedBy(8), 2, RoundingMode::HalfUp);
+                ->dividedBy(BigDecimal::of($inputs['worked_days'] ?? self::BASE_DAYS)->multipliedBy(8), $scale, RoundingMode::HalfUp);
         $gross = $basic->plus($seniority)->plus($extra)->plus($inputs['production_bonus'] ?? '0')
             ->plus($inputs['other_bonuses'] ?? '0')->plus($inputs['sunday_pay'] ?? '0');
 
-        $afp = $this->afp($gross, $latcoEmployeeCode);
+        $afp = $this->afp($gross, $latcoEmployeeCode, $approvedPrecision);
         $lateDiscountDays = intdiv($lateDays, 3);
         $lateDiscount = $monthWorkdays > 0
-            ? $gross->multipliedBy($lateDiscountDays)->dividedBy($monthWorkdays, 2, RoundingMode::HalfUp)
+            ? $gross->multipliedBy($lateDiscountDays)->dividedBy($monthWorkdays, $scale, RoundingMode::HalfUp)
             : BigDecimal::of('0.00');
         $absenceDiscount = isset($inputs['absence_discount'])
-            ? BigDecimal::of($inputs['absence_discount'])->toScale(2)
-            : $salary->multipliedBy($absenceDays)->dividedBy(self::BASE_DAYS, 2, RoundingMode::HalfUp);
+            ? BigDecimal::of($inputs['absence_discount'])->toScale($scale)
+            : $salary->multipliedBy($absenceDays)->dividedBy(self::BASE_DAYS, $scale, RoundingMode::HalfUp);
         $other = isset($inputs['other']) ? BigDecimal::of($inputs['other'])
             : $lateDiscount->plus($inputs['other_deductions'] ?? '0');
         $deductions = $afp->plus($inputs['rc_iva'] ?? '0')->plus($absenceDiscount)->plus($other)->plus($inputs['advance'] ?? '0');
@@ -89,14 +90,19 @@ final class PayrollCalculation
         ];
     }
 
-    private function afp(BigDecimal $gross, ?string $latcoEmployeeCode): BigDecimal
+    private function afp(BigDecimal $gross, ?string $latcoEmployeeCode, bool $approvedPrecision): BigDecimal
     {
         $amount = $this->percent($gross, $this->afpRate($latcoEmployeeCode));
+        $tierBase = $approvedPrecision ? $gross->toScale(2, RoundingMode::HalfUp) : $gross;
         foreach (self::AFP_TIERS as $threshold => $rate) {
-            $excess = $gross->minus($threshold);
+            $excess = $tierBase->minus($threshold);
             if ($excess->isPositive()) {
                 $amount = $amount->plus($this->percent($excess, $rate));
             }
+        }
+
+        if ($approvedPrecision) {
+            return $amount->toScale(max(2, $amount->strippedOfTrailingZeros()->getScale()));
         }
 
         return $amount->toScale(2, RoundingMode::HalfUp);

@@ -61,11 +61,11 @@ class MonthlyPayrollCloseTest extends TestCase
             ['009', '15000', '1929.50'],
             ['009', '25000', '3315.50'],
             ['009', '35000', '5275.50'],
-            ['009', '40337.73', '6934.47'],
-            ['17', '45026.64', '3889.12'],
-            ['56', '6666', '180.65'],
+            ['009', '40337.73', '6934.466484'],
+            ['17', '45026.64', '3889.115712'],
+            ['56', '6666', '180.6486'],
             ['69', '15000', '1929.50'],
-            ['40', '40337.73', '6934.47'],
+            ['40', '40337.73', '6934.466484'],
         ];
         foreach ($examples as [$code, $salary, $expected]) {
             DB::table('employees')->where('id', $employee)->update(['employee_code' => $code]);
@@ -721,6 +721,29 @@ class MonthlyPayrollCloseTest extends TestCase
             ->assertSet('mountedActions.0.name', null);
         $this->assertDatabaseCount('monthly_payroll_inputs', 0);
         $this->assertDatabaseCount('payroll_runs', 1);
+    }
+
+    public function test_december_retains_salary_precision_through_monthly_edits_and_close(): void
+    {
+        $this->freezeAt('2026-12-10 12:00:00');
+        $admin = $this->administrativeUser();
+        [$company, $employee] = $this->opening($admin);
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-12');
+        DB::table('employee_profiles')->updateOrInsert(['employee_id' => $employee], ['reported_salary' => '4653.705']);
+        $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
+        $this->assertSame('4653.705', $cells['salary']);
+        $this->assertSame('591.4859055', $cells['afp']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', '4653.7049');
+        $this->assertSame('4653.7049', $payroll->preview($company, $month)['rows'][0]['cells']['salary']);
+        $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', null);
+        DB::table('employee_profiles')->where('employee_id', $employee)->update(['reported_salary' => '4653.71']);
+        $preview = $payroll->preview($company, $month);
+        $this->assertSame('4653.71', $preview['rows'][0]['cells']['salary']);
+        $payroll->close($company, $month, $admin->id, $payroll->fingerprint($preview));
+        $closed = $payroll->preview($company, $month);
+        $this->assertEquals($preview['rows'], $closed['rows']);
+        $this->assertDatabaseHas('payroll_runs', ['id' => $closed['closed_run_id'], 'calculation_config_json->formula_version' => 5]);
     }
 
     private function opening(User $admin): array

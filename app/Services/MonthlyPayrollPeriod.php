@@ -141,10 +141,15 @@ final class MonthlyPayrollPeriod
         $this->writeInputs($companyId, $start, $employeeId, $actor, array_intersect_key($data, array_flip($fields)), $fields);
     }
 
+    public function approvedPrecision(int $companyId, CarbonImmutable $start): bool
+    {
+        return $start->format('Y-m') >= '2026-12' && DB::table('companies')->where('id', $companyId)->where('code', 'LATCO')->exists();
+    }
+
     public function saveCell(int $companyId, CarbonImmutable $start, int $employeeId, int $actor, string $field, ?string $value): void
     {
         abort_unless(GeneratedPayrollWorkbook::isEditable($field), 404);
-        validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field)]])->validate();
+        validator(['value' => $value], ['value' => ['nullable', ...GeneratedPayrollWorkbook::cellRules($field, $this->approvedPrecision($companyId, $start))]])->validate();
         $this->writeInputs($companyId, $start, $employeeId, $actor, [$field => $value], [$field]);
     }
 
@@ -459,7 +464,7 @@ final class MonthlyPayrollPeriod
             $run = DB::table('payroll_runs')->insertGetId([
                 'period_id' => $period->id, 'run_version' => $version, 'status' => 'CLOSED',
                 'calculation_config_json' => json_encode([
-                    'origin' => 'live', 'formula_version' => 4, 'base_days' => PayrollCalculation::BASE_DAYS,
+                    'origin' => 'live', 'formula_version' => $this->approvedPrecision($companyId, $start) ? 5 : 4, 'base_days' => PayrollCalculation::BASE_DAYS,
                     'opening_batch_id' => $this->upload->openingBatch($companyId),
                     'attendance' => array_intersect_key($data, array_flip(['through', 'review', 'missing_attendance'])),
                 ], JSON_THROW_ON_ERROR),
@@ -646,7 +651,11 @@ final class MonthlyPayrollPeriod
             }
             $effectiveInputs['other_bonuses'] = $inputs['other_bonuses'] ?? $employee->commission_amount;
         }
+        $approvedPrecision = $employee->company_code === 'LATCO' && $start->format('Y-m') >= '2026-12';
         $salary = $inputs['salary'] ?? $employee->salary;
+        if ($employee->company_code === 'LATCO' && ! $approvedPrecision && $salary !== null && BigDecimal::of($salary)->getScale() > 2) {
+            $salary = (string) BigDecimal::of($salary)->toScale(2, \Brick\Math\RoundingMode::HalfUp);
+        }
         $hireDate = $inputs['hire_date'] ?? $employee->hire_date;
         $advance = $inputs['advance'] ?? $employee->default_advance ?? '0';
         $end = $start->endOfMonth();
@@ -670,7 +679,7 @@ final class MonthlyPayrollPeriod
         }
         $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance],
             $seniorityPercent ?? '0', $employee->company_code === PayrollCalculation::SPECIAL_AFP_COMPANY ? $employee->employee_code : null,
-            (int) $employee->absences, (int) $employee->late, $monthWorkdays);
+            (int) $employee->absences, (int) $employee->late, $monthWorkdays, $approvedPrecision);
 
         return [
             'employee_id' => (int) $employee->id, 'inputs' => $inputs,

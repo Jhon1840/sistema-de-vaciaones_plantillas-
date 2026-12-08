@@ -59,10 +59,11 @@ final class GeneratedPayrollWorkbook
     }
 
     /** @return list<string> */
-    public static function cellRules(string $field): array
+    public static function cellRules(string $field, bool $approvedPrecision = false): array
     {
         return match ($field) {
             'number' => ['integer', 'between:1,2147483647'],
+            'salary' => ['numeric', $approvedPrecision ? 'decimal:0,4' : 'decimal:0,2', 'between:0,999999999999.99'],
             'worked_days' => ['numeric', 'decimal:0,2', 'between:1,31'],
             'paid_days', 'sunday_days' => ['numeric', 'decimal:0,2', 'between:0,30'],
             'extra_hours' => ['numeric', 'decimal:0,2', 'between:0,744'],

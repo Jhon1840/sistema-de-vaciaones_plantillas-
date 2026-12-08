@@ -1,7 +1,7 @@
 @php
     $value = $row['cells'][$key] ?? null;
     $editable = $canEdit && \App\Services\GeneratedPayrollWorkbook::isEditable($key);
-    if ($editable && $key !== 'number' && \App\Services\GeneratedPayrollWorkbook::cellInputType($key) === 'number' && is_numeric($value)) {
+    if (($editable || in_array($key, ['salary', 'basic', 'extra_pay', 'gross', 'afp', 'absence_discount', 'other', 'deductions', 'net'], true)) && $key !== 'number' && \App\Services\GeneratedPayrollWorkbook::cellInputType($key) === 'number' && is_numeric($value)) {
         $value = (string) \Brick\Math\BigDecimal::of($value)->toScale(2, \Brick\Math\RoundingMode::HalfUp);
     }
     $display = $key === 'seniority_percent' && $value !== null ? $value . ' %' : $value;

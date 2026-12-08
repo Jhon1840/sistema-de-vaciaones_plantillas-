@@ -310,7 +310,10 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                     ? Textarea::make('value')
                     : TextInput::make('value')->type(GeneratedPayrollWorkbook::cellInputType($field))->step('any');
 
-                return [$input->label('Valor para este mes')->rules(GeneratedPayrollWorkbook::cellRules($field))];
+                $payroll = app(MonthlyPayrollPeriod::class);
+                $approvedPrecision = $payroll->approvedPrecision(app(OperatingCompany::class)->id(), $payroll->start($this->selectedMonth()));
+
+                return [$input->label('Valor para este mes')->rules(GeneratedPayrollWorkbook::cellRules($field, $approvedPrecision))];
             })
             ->fillForm(function (array $arguments): array {
                 $row = $this->row($arguments);

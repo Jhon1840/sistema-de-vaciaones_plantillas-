@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Livewire\Livewire;
 use OpenSpout\Common\Entity\Row;
+use OpenSpout\Reader\XLSX\Reader;
 use OpenSpout\Writer\XLSX\Writer;
 use Tests\TestCase;
 
@@ -95,7 +96,9 @@ class MonthlyPayrollUploadTest extends TestCase
             'company_id' => $company, 'employee_code' => '017', 'document_type' => 'CI',
             'first_name' => 'Empleado con importe', 'first_surname' => '', 'status' => 'ACTIVE', 'hire_date' => '2020-01-01',
         ]);
-        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'branch_id' => $branch, 'reported_salary' => '3000']);
+        DB::table('employee_profiles')->insert([
+            'employee_id' => $employee, 'branch_id' => $branch, 'reported_salary' => '3000', 'full_name' => 'Empleado con importe',
+        ]);
         $payroll->saveInputs($company, $payroll->start('2026-01'), $employee, $admin->id, ['advance' => '100']);
         $openingEmployee = DB::table('employees')->where('employee_code', '009')->soleValue('id');
         $openingRow = 'wire:key="payroll-2026-01-'.$openingEmployee.'"';
@@ -105,7 +108,24 @@ class MonthlyPayrollUploadTest extends TestCase
             ->set('advance', 'quincenal')->assertSeeHtml($openingRow)->assertDontSeeHtml($otherRow)
             ->set('branch', 'la paz')->assertSee('No hay empleados que coincidan con los filtros.')
             ->set('advance', 'importe')->assertSeeHtml($otherRow)->assertDontSeeHtml($openingRow)->assertSee('TOTALES FILTRADOS')
+            ->assertSee(route('admin.payroll.month.report', ['month' => '2026-01', 'branch' => 'la paz', 'advance' => 'importe']))
             ->set('advance', '')->set('branch', '')->assertSeeHtml($openingRow)->assertSeeHtml($otherRow);
+
+        $month = $payroll->start('2026-01');
+        $payroll->saveCell($company, $month, $openingEmployee, $admin->id, 'salary', '3000');
+        $payroll->close($company, $month, $admin->id, $payroll->fingerprint($payroll->preview($company, $month)));
+        $filters = ['branch' => 'La Paz', 'advance' => 'importe'];
+        $report = $this->get(route('admin.payroll.month.report', ['month' => '2026-01'] + $filters))
+            ->assertOk()->assertDownload('planilla-2026-01.xlsx');
+        $excelRows = $this->downloadedRows($report->baseResponse->getFile()->getPathname());
+        $this->assertSame(['Empleado con importe', 'TOTALES'], array_slice(array_column($excelRows, 8), 1));
+        $this->assertEquals(100, $excelRows[2][33]);
+
+        $slips = route('admin.payroll.slips', $payroll->preview($company, $month)['closed_run_id']);
+        $pdf = $this->post($slips, ['scope' => 'all'] + $filters)->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->assertSame(1, preg_match_all('~/Type /Page\\b~', $pdf->getContent()));
+        $this->post($slips, ['scope' => 'selected', 'employees' => [$openingEmployee]] + $filters)
+            ->assertSessionHasErrors('employees', null, 'payroll_slips');
     }
 
     public function test_unauthorized_user_cannot_upload_download_or_close(): void
@@ -210,9 +230,21 @@ class MonthlyPayrollUploadTest extends TestCase
         DB::table('payroll_runs')->where('id', $run)->update(['status' => 'CLOSED']);
         DB::table('payroll_periods')->where('month', 1)->update(['status' => 'CLOSED']);
         $this->get('/admin/payroll/month/2026-01')->assertRedirect(route('admin.payroll.show', $run));
-        $this->get("/admin/payroll/{$run}?branch=otra")->assertOk()->assertSee('Generar boletas PDF');
+        $this->get("/admin/payroll/{$run}?branch=otra")->assertOk()
+            ->assertDontSee('Generar boletas PDF')->assertSee('Gestionar reapertura');
+        $this->get("/admin/payroll/{$run}?branch=SCZ&advance=quincenal")->assertOk()
+            ->assertSee('Generar boletas PDF')->assertSee('name="branch" value="scz"', false);
+        $this->get('/admin/payroll/month/2026-01?gestionar=1')->assertOk()->assertSee('Reabrir planilla');
+        $filtered = $this->get("/admin/payroll/{$run}/report?sheet=Hoja1&branch=SCZ&advance=quincenal")
+            ->assertOk()->assertDownload('planilla-2026-01-filtrada.xlsx');
+        $excelRows = $this->downloadedRows($filtered->baseResponse->getFile()->getPathname());
+        $this->assertCount(2, $excelRows);
+        $this->assertSame('DEMO ANA', $excelRows[1][8]);
+        $this->assertSame(7.5, $excelRows[1][32]);
         $slips = route('admin.payroll.slips', $run);
         $this->post($slips, ['scope' => 'all'])->assertOk()->assertHeader('Content-Type', 'application/pdf');
+        $this->post($slips, ['scope' => 'all', 'branch' => 'SCZ', 'advance' => 'quincenal'])
+            ->assertOk()->assertHeader('Content-Type', 'application/pdf');
         DB::table('payroll_items')->where('run_id', $run)->update(['historical_snapshot_json' => '{}']);
         DB::table('import_rows')->where('employee_id', $employee)->update(['row_data_json' => '{}']);
         $this->post($slips, ['scope' => 'all'])->assertSessionHasErrors('employees', null, 'payroll_slips');
@@ -224,6 +256,26 @@ class MonthlyPayrollUploadTest extends TestCase
         $this->actingAs($viewer)->get('/admin/payroll')->assertOk()->assertDontSee(route('admin.payroll.show', $run));
         $this->get("/admin/payroll/{$run}")->assertForbidden();
         $this->post($slips, ['scope' => 'all'])->assertForbidden();
+    }
+
+    /** @return list<array<int, mixed>> */
+    private function downloadedRows(string $path): array
+    {
+        $reader = new Reader;
+        $reader->open($path);
+        try {
+            $rows = [];
+            foreach ($reader->getSheetIterator() as $sheet) {
+                foreach ($sheet->getRowIterator() as $row) {
+                    $rows[] = $row->toArray();
+                }
+            }
+
+            return $rows;
+        } finally {
+            $reader->close();
+            unlink($path);
+        }
     }
 
     private function workbook(string $branch, ?string $secondCi = null, ?string $employeeCode = null): UploadedFile

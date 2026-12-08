@@ -63,7 +63,6 @@ final class GeneratedPayrollWorkbook
     {
         return match ($field) {
             'number' => ['integer', 'between:1,2147483647'],
-            'seniority_percent' => ['numeric', 'decimal:0,4', 'between:0,100'],
             'worked_days' => ['numeric', 'decimal:0,2', 'between:1,31'],
             'paid_days', 'sunday_days' => ['numeric', 'decimal:0,2', 'between:0,30'],
             'extra_hours' => ['numeric', 'decimal:0,2', 'between:0,744'],
@@ -97,6 +96,20 @@ final class GeneratedPayrollWorkbook
     /** @param list<array<string, mixed>> $rows */
     public function download(string $period, array $rows): BinaryFileResponse
     {
+        $sheetRows = (function () use ($rows): iterable {
+            yield Row::fromValues(array_values(self::COLUMNS));
+            foreach ($rows as $row) {
+                yield $this->row($row['cells']);
+            }
+            yield $this->row($this->totals($rows));
+        })();
+
+        return $this->downloadSheet('Planilla '.$period, "planilla-{$period}.xlsx", $sheetRows);
+    }
+
+    /** @param iterable<Row> $rows */
+    public function downloadSheet(string $sheet, string $filename, iterable $rows): BinaryFileResponse
+    {
         $path = tempnam(sys_get_temp_dir(), 'planilla-');
         if ($path === false) {
             throw new RuntimeException('No se pudo crear el archivo Excel.');
@@ -104,19 +117,17 @@ final class GeneratedPayrollWorkbook
         try {
             $writer = new Writer;
             $writer->openToFile($path);
-            $writer->getCurrentSheet()->setName('Planilla '.$period);
-            $writer->addRow(Row::fromValues(array_values(self::COLUMNS)));
+            $writer->getCurrentSheet()->setName($sheet);
             foreach ($rows as $row) {
-                $writer->addRow($this->row($row['cells']));
+                $writer->addRow($row);
             }
-            $writer->addRow($this->row($this->totals($rows)));
             $writer->close();
         } catch (Throwable $exception) {
             @unlink($path);
             throw $exception;
         }
 
-        return response()->download($path, "planilla-{$period}.xlsx", [
+        return response()->download($path, $filename, [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
         ])->deleteFileAfterSend(true);

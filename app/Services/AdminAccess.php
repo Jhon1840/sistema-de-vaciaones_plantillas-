@@ -35,6 +35,7 @@ final class AdminAccess
         'payroll.import' => 'Cargar planilla inicial',
         'payroll.edit' => 'Editar parámetros y novedades de planillas',
         'payroll.close' => 'Cerrar planillas',
+        'payroll.reopen' => 'Reabrir planillas',
         'payroll.report' => 'Descargar informes de planillas',
         'access.manage' => 'Administrar accesos',
     ];

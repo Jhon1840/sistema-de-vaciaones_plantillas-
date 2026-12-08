@@ -37,6 +37,8 @@ final class PayrollSlip
                     'name' => $snapshot['full_name'] ?? null,
                     'document' => $snapshot['identity_document'] ?? null,
                     'hire_date' => $snapshot['hire_date'] ?? null,
+                    'branch' => $snapshot['branch'] ?? $source['branch'] ?? null,
+                    'advance_flag' => $source['advance_flag'] ?? null,
                 ], $source['cells'] ?? []);
 
                 foreach ([
@@ -56,12 +58,12 @@ final class PayrollSlip
     }
 
     /** @param list<int> $employees */
-    public function render(stdClass $run, bool $all, array $employees): string
+    public function render(stdClass $run, bool $all, array $employees, PayrollRowFilter $filter): string
     {
-        $rows = collect($this->rows((int) $run->id));
+        $rows = collect($this->rows((int) $run->id))->filter(fn (array $row): bool => $filter->matches($row['cells']));
         $selected = $all ? $rows : $rows->whereInStrict('employee_id', $employees);
         if ($selected->isEmpty() || (! $all && $selected->count() !== count($employees))) {
-            throw ValidationException::withMessages(['employees' => 'Selecciona empleados que pertenezcan a esta planilla cerrada.'])->errorBag('payroll_slips');
+            throw ValidationException::withMessages(['employees' => 'Selecciona empleados de esta planilla que coincidan con los filtros.'])->errorBag('payroll_slips');
         }
 
         $incomplete = $selected->filter(fn (array $row): bool => blank($row['cells']['name'] ?? null)
@@ -74,7 +76,8 @@ final class PayrollSlip
         }
 
         $pdf = new Dompdf;
-        $pdf->setPaper('A4');
+        // Media carta vertical, expresada en puntos (5.5 × 8.5 pulgadas).
+        $pdf->setPaper([0, 0, 396, 612]);
         $pdf->loadHtml(view('admin.payroll-slip', [
             'rows' => $selected->pluck('cells'),
             'period' => CarbonImmutable::create($run->year, $run->month, 1)->locale('es')->isoFormat('MMMM-YYYY'),

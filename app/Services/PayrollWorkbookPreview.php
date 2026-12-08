@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\PayrollAdvanceFilter;
 use DateInterval;
+use DateTimeImmutable;
 use DateTimeInterface;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\FormulaCell;
@@ -17,8 +18,8 @@ final class PayrollWorkbookPreview
 
     public function __construct(private MonthlyPayrollWorkbook $workbook) {}
 
-    /** @return array{sheet: string, sheets: list<string>, columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, string>>, total: int}|null */
-    public function read(string $path, ?string $requestedSheet, ?string $importedSheet, int $page, ?string $branch = null, ?PayrollAdvanceFilter $advance = null): ?array
+    /** @return array{sheet: string, sheets: list<string>, columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, mixed>>, total: int}|null */
+    public function read(string $path, ?string $requestedSheet, ?string $importedSheet, ?int $page, PayrollRowFilter $filter): ?array
     {
         $options = new Options;
         $options->SHOULD_PRESERVE_EMPTY_ROWS = true;
@@ -34,7 +35,7 @@ final class PayrollWorkbookPreview
             $selected = $requestedSheet ?? (in_array($importedSheet, $sheets, true) ? $importedSheet : $sheets[0] ?? null);
             foreach ($reader->getSheetIterator() as $sheet) {
                 if ($sheet->getName() === $selected) {
-                    return ['sheet' => $selected, 'sheets' => $sheets] + $this->readSheet($sheet, $page, $options->SHOULD_USE_1904_DATES, $branch, $advance);
+                    return ['sheet' => $selected, 'sheets' => $sheets] + $this->readSheet($sheet, $page, $options->SHOULD_USE_1904_DATES, $filter);
                 }
             }
 
@@ -45,11 +46,11 @@ final class PayrollWorkbookPreview
         }
     }
 
-    /** @return array{columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, string>>, total: int} */
-    private function readSheet(Sheet $sheet, int $page, bool $uses1904Dates, ?string $branch, ?PayrollAdvanceFilter $advance): array
+    /** @return array{columns: list<string>, branches: array<array-key, string>, advanceOptions: array<string, string>, rows: array<int, array<int, mixed>>, total: int} */
+    private function readSheet(Sheet $sheet, ?int $page, bool $uses1904Dates, PayrollRowFilter $filter): array
     {
         $legacy = mb_strtoupper(trim($sheet->getName())) === 'PLANILLA TOTAL';
-        $offset = ($page - 1) * self::PAGE_SIZE;
+        $offset = (($page ?? 1) - 1) * self::PAGE_SIZE;
         $header = null;
         $branchColumn = null;
         $categoryColumn = false;
@@ -77,28 +78,29 @@ final class PayrollWorkbookPreview
             }
 
             $branchName = $branchColumn === null ? '' : trim($this->display($this->value($cells[$branchColumn] ?? null)));
-            $branchKey = mb_strtolower($branchName);
+            $branchKey = PayrollRowFilter::branchKey($branchName);
             if ($branchKey !== '') {
                 $branches[$branchKey] ??= $branchName;
             }
-            if ($branch !== null && $branch !== $branchKey) {
-                continue;
-            }
-            if ($advance !== null && ! $advance->matches(
-                $categoryColumn === false ? null : $this->display($this->value($cells[$categoryColumn] ?? null)),
-                $amountColumn === false ? null : $this->value($cells[$amountColumn] ?? null),
-            )) {
+            if (! $filter->matches([
+                'branch' => $branchName,
+                'advance_flag' => $categoryColumn === false ? null : $this->display($this->value($cells[$categoryColumn] ?? null)),
+                'advance' => $amountColumn === false ? null : $this->value($cells[$amountColumn] ?? null),
+            ])) {
                 continue;
             }
 
-            if ($total >= $offset && $total < $offset + self::PAGE_SIZE) {
+            if ($page === null || ($total >= $offset && $total < $offset + self::PAGE_SIZE)) {
                 $values = [];
                 foreach ($cells as $column => $cell) {
                     $value = $this->value($cell);
                     if (is_int($value) && str_starts_with(mb_strtoupper(trim($header[$column] ?? '')), 'FECHA ')) {
-                        $value = ExcelDate::fromSerial($value, $uses1904Dates) ?? $value;
+                        $date = ExcelDate::fromSerial($value, $uses1904Dates);
+                        if ($date !== null) {
+                            $value = new DateTimeImmutable($date);
+                        }
                     }
-                    $values[$column] = $this->display($value);
+                    $values[$column] = $page === null ? $value : $this->display($value);
                 }
                 $rows[$number] = $values;
             }

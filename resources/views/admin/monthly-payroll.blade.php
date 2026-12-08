@@ -27,8 +27,8 @@
                                 @endif
                             </th>
                             <td>
-                                <x-filament::badge :color="match ($period['status']) { 'closed' => 'success', 'open', 'expired' => 'warning', default => 'gray' }">
-                                    {{ match ($period['status']) { 'closed' => 'Cerrado', 'expired' => 'Vencido', default => 'Sin cerrar' } }}
+                                <x-filament::badge :color="match ($period['status']) { 'closed' => 'success', 'reopened' => 'info', 'open', 'expired' => 'warning', default => 'gray' }">
+                                    {{ match ($period['status']) { 'closed' => 'Cerrado', 'reopened' => 'Reabierta', 'expired' => 'Vencido', default => 'Sin cerrar' } }}
                                 </x-filament::badge>
                             </td>
                             <td>{{ $period['closed_at'] ?? '—' }}</td>

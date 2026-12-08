@@ -8,15 +8,24 @@
                 <h1>{{ $period }} · Versión {{ $record->run_version }}</h1>
             </div>
             <div class="workforce-actions">
+                @can('payroll.reopen')
+                    @if ($record->period_status === 'CLOSED')
+                        <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.show', ['month' => sprintf('%04d-%02d', $record->year, $record->month), 'gestionar' => 1])">
+                            Gestionar reapertura
+                        </x-filament::button>
+                    @endif
+                @endcan
                 @if ($slipRows)
-                    <x-workforce.payroll-slips :run="$run" :rows="$slipRows" />
+                    <x-workforce.payroll-slips :run="$run" :rows="$slipRows" :filters="$filterQuery" />
                 @endif
                 <x-filament::button tag="a" color="gray" :href="route('admin.payroll.report', $run)">
                     Descargar original
                 </x-filament::button>
-                <x-filament::button tag="a" :href="route('admin.payroll.report', ['run' => $run, 'vista' => 'inicio'])" icon="heroicon-o-arrow-down-tray">
-                    Descargar Excel
-                </x-filament::button>
+                @if (! $filterQuery || $rows->total())
+                    <x-filament::button tag="a" :href="route('admin.payroll.report', ['run' => $run, 'vista' => 'inicio', 'sheet' => $sheet] + $filterQuery)" icon="heroicon-o-arrow-down-tray">
+                        Descargar Excel
+                    </x-filament::button>
+                @endif
             </div>
         </header>
 

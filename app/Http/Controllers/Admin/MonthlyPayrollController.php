@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Enums\PayrollAdvanceFilter;
 use App\Http\Controllers\Controller;
 use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
@@ -10,6 +9,7 @@ use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use App\Services\PayrollCalculation;
 use App\Services\PayrollExcelOpeningView;
+use App\Services\PayrollRowFilter;
 use App\Services\PayrollSlip;
 use App\Services\PayrollWorkbookPreview;
 use Carbon\CarbonImmutable;
@@ -20,7 +20,9 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Validation\Rule;
+use OpenSpout\Common\Entity\Cell;
+use OpenSpout\Common\Entity\Cell\StringCell;
+use OpenSpout\Common\Entity\Row;
 use OpenSpout\Reader\Exception\ReaderException;
 use stdClass;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -40,10 +42,10 @@ final class MonthlyPayrollController extends Controller
         ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
-    public function month(string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response|RedirectResponse
+    public function month(Request $request, string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response|RedirectResponse
     {
         $start = $payroll->start($month);
-        if (Gate::allows('payroll.report')) {
+        if (Gate::allows('payroll.report') && ! ($request->boolean('gestionar') && Gate::allows('payroll.reopen'))) {
             $legacy = DB::table('payroll_runs as runs')
                 ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
                 ->join('import_batches as source', 'source.id', '=', 'runs.source_import_batch_id')
@@ -51,6 +53,9 @@ final class MonthlyPayrollController extends Controller
                     'periods.year' => $start->year, 'periods.month' => $start->month,
                     'runs.status' => 'CLOSED', 'source.source_format' => 'xlsx'])
                 ->whereColumn('source.company_id', 'periods.company_id')->whereNotNull('source.storage_path')
+                ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('payroll_runs as later')
+                    ->whereColumn('later.period_id', 'periods.id')->whereColumn('later.run_version', '>', 'runs.run_version')
+                    ->where('later.status', 'CLOSED'))
                 ->orderByDesc('runs.run_version')->value('runs.id');
             if ($legacy !== null) {
                 return to_route('admin.payroll.show', $legacy);
@@ -75,12 +80,14 @@ final class MonthlyPayrollController extends Controller
         return to_route('admin.payroll.index')->with('success', 'La carga inicial se completó correctamente.');
     }
 
-    public function monthReport(string $month, MonthlyPayrollPeriod $payroll, OperatingCompany $company, GeneratedPayrollWorkbook $workbook): BinaryFileResponse
+    public function monthReport(Request $request, string $month, MonthlyPayrollPeriod $payroll, OperatingCompany $company, GeneratedPayrollWorkbook $workbook): BinaryFileResponse
     {
+        $filter = PayrollRowFilter::fromInput($request->validate(PayrollRowFilter::rules()));
         $preview = $payroll->preview($company->id(), $payroll->start($month));
-        abort_unless($preview['rows'] !== [], 404);
+        $rows = array_values(array_filter($preview['rows'], fn (array $row): bool => $filter->matches($row['cells'])));
+        abort_if($rows === [], 404);
 
-        return $workbook->download($month, $preview['rows']);
+        return $workbook->download($month, $rows);
     }
 
     public function afpFormulas(Request $request, OperatingCompany $company, PayrollCalculation $calculation): Response
@@ -122,12 +129,14 @@ final class MonthlyPayrollController extends Controller
         abort_if($closed === null, 404);
 
         $input = $request->validateWithBag('payroll_slips', [
+            ...PayrollRowFilter::rules(),
             'scope' => ['required', 'in:selected,all'],
             'employees' => ['exclude_unless:scope,selected', 'required', 'array', 'min:1'],
             'employees.*' => ['integer', 'distinct', 'min:1'],
         ], ['employees.required' => 'Selecciona al menos un empleado.']);
 
-        $pdf = $slips->render($closed, $input['scope'] === 'all', array_map('intval', $input['employees'] ?? []));
+        $pdf = $slips->render($closed, $input['scope'] === 'all', array_values(array_map('intval', $input['employees'] ?? [])),
+            PayrollRowFilter::fromInput($input));
         $name = sprintf('boletas-%04d-%02d.pdf', $closed->year, $closed->month);
 
         return response($pdf, 200, [
@@ -142,11 +151,9 @@ final class MonthlyPayrollController extends Controller
         $record = $this->sourceWorkbook($run, $company);
         $input = $request->validate([
             'sheet' => ['nullable', 'string', 'max:31'],
-            'branch' => ['nullable', 'string', 'max:150'],
-            'advance' => ['nullable', Rule::enum(PayrollAdvanceFilter::class)],
+            ...PayrollRowFilter::rules(),
         ]);
-        $branch = isset($input['branch']) ? mb_strtolower(trim($input['branch'])) : null;
-        $advance = isset($input['advance']) ? PayrollAdvanceFilter::from($input['advance']) : null;
+        $filter = PayrollRowFilter::fromInput($input);
         $page = max(1, $request->integer('page', 1));
 
         try {
@@ -155,8 +162,7 @@ final class MonthlyPayrollController extends Controller
                 $input['sheet'] ?? null,
                 $record->source_sheet,
                 $page,
-                $branch,
-                $advance,
+                $filter,
             );
         } catch (ReaderException) {
             abort(422, 'No se pudo abrir el archivo Excel de esta planilla.');
@@ -164,30 +170,64 @@ final class MonthlyPayrollController extends Controller
         abort_if($data === null, 404);
 
         $rows = new LengthAwarePaginator($data['rows'], $data['total'], PayrollWorkbookPreview::PAGE_SIZE, $page, [
-            'path' => $request->url(), 'query' => ['sheet' => $data['sheet'], 'branch' => $branch, 'advance' => $advance?->value],
+            'path' => $request->url(), 'query' => ['sheet' => $data['sheet']] + $filter->query(),
         ]);
         $period = ucfirst(CarbonImmutable::create($record->year, $record->month, 1)->settings(['locale' => 'es'])->isoFormat('MMMM YYYY'));
+        $filterQuery = $filter->query();
+        $showsPayroll = $data['sheet'] === ($record->source_sheet ?? $data['sheets'][0]);
 
         return response()->view('admin.payroll-show', [
             'run' => $run, 'record' => $record, 'period' => $period, 'sheet' => $data['sheet'],
             'sheets' => $data['sheets'], 'columns' => $data['columns'], 'rows' => $rows,
-            'branches' => $data['branches'], 'branch' => $branch,
-            'advanceOptions' => $data['advanceOptions'], 'advance' => $advance?->value,
-            'slipRows' => $slips->closedRun($company->id(), $run) ? $slips->rows($run) : [],
+            'branches' => $data['branches'], 'branch' => $filter->branch === '' ? null : $filter->branch,
+            'advanceOptions' => $data['advanceOptions'], 'advance' => $filter->advance?->value,
+            'filterQuery' => $filterQuery,
+            'slipRows' => ($filterQuery === [] || ($showsPayroll && $data['total'] > 0)) && $slips->closedRun($company->id(), $run)
+                ? array_values(array_filter($slips->rows($run), fn (array $row): bool => $filter->matches($row['cells'])))
+                : [],
         ], 200, ['Cache-Control' => 'private, no-store']);
     }
 
-    public function report(Request $request, int $run, OperatingCompany $company, PayrollExcelOpeningView $openingView): StreamedResponse|BinaryFileResponse
-    {
+    public function report(
+        Request $request,
+        int $run,
+        OperatingCompany $company,
+        PayrollExcelOpeningView $openingView,
+        PayrollWorkbookPreview $preview,
+        GeneratedPayrollWorkbook $workbook,
+    ): StreamedResponse|BinaryFileResponse {
         $record = $this->sourceWorkbook($run, $company);
-        $input = $request->validate(['branch' => ['prohibited'], 'vista' => ['nullable', 'in:inicio']]);
+        $input = $request->validate([
+            ...PayrollRowFilter::rules(),
+            'sheet' => ['nullable', 'string', 'max:31'],
+            'vista' => ['nullable', 'in:inicio'],
+        ]);
+        $filter = PayrollRowFilter::fromInput($input);
+        $disk = Storage::disk('local');
+        if ($filter->query() !== []) {
+            try {
+                $data = $preview->read($disk->path($record->storage_path), $input['sheet'] ?? null, $record->source_sheet, null, $filter);
+            } catch (ReaderException) {
+                abort(422, 'No se pudo abrir el archivo Excel de esta planilla.');
+            }
+            abort_if($data === null || $data['rows'] === [], 404);
+            $rows = (function () use ($data): iterable {
+                yield new Row(array_map(fn (string $column): StringCell => new StringCell($column, null), $data['columns']));
+                $emptyCells = array_fill(0, count($data['columns']), null);
+                foreach ($data['rows'] as $row) {
+                    yield new Row(array_map(fn ($value): Cell => is_string($value) ? new StringCell($value, null) : Cell::fromValue($value),
+                        array_replace($emptyCells, $row)));
+                }
+            })();
+
+            return $workbook->downloadSheet($data['sheet'], sprintf('planilla-%04d-%02d-filtrada.xlsx', $record->year, $record->month), $rows);
+        }
 
         $filename = basename(str_replace('\\', '/', (string) $record->original_filename)) ?: 'planilla.xlsx';
         $headers = [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
             'Cache-Control' => 'private, no-store',
         ];
-        $disk = Storage::disk('local');
         if (($input['vista'] ?? null) === 'inicio') {
             $copy = $openingView->prepare($disk->path($record->storage_path));
             if ($copy !== null) {
@@ -211,7 +251,7 @@ final class MonthlyPayrollController extends Controller
             ->where('source.source_format', 'xlsx')
             ->first([
                 'source.storage_path', 'source.original_filename', 'source.source_sheet',
-                'periods.year', 'periods.month', 'runs.run_version',
+                'periods.year', 'periods.month', 'periods.status as period_status', 'runs.run_version',
             ]);
 
         abort_if($record === null || ! is_string($record->storage_path), 404);

@@ -90,8 +90,10 @@ La inicialización de PostgreSQL crea `repsol_test`. Las pruebas con base de dat
 
 ## Planillas mensuales
 
-En `/admin/payroll`, la empresa usa una sola carga inicial de planillas. La carga existente se conserva como historial. Cada mes se calcula desde las fichas de empleados, la asistencia y las novedades registradas. Registra el porcentaje de antigüedad, el RC-IVA y los demás ajustes del mes con `payroll.edit`.
+En `/admin/payroll`, la empresa usa una sola carga inicial de planillas. La carga existente se conserva como historial. Cada mes se calcula desde las fichas de empleados, la asistencia y las novedades registradas. El porcentaje de antigüedad se calcula según los años cumplidos desde la fecha de ingreso hasta el último día del mes. Registra el RC-IVA y los demás ajustes del mes con `payroll.edit`.
 
 En la grilla abierta, el total ganado, el total de descuentos y el líquido pagable se recalculan a partir de sus componentes. Las celdas editables permiten ajustes del mes según el origen del dato. Al borrar un ajuste vuelve el valor calculado o el dato de la ficha. El aporte AFP se calcula sobre el total ganado con una tasa del 12,71 % por defecto. En LATCO, los empleados con fórmulas especiales de la columna AE del Excel usan la tasa y los importes fijos de sus fórmulas. Desde la ficha del empleado se configura el tipo de anticipo y su importe habitual. La planilla permite ajustar ambos para el mes.
 
 El permiso `payroll.close` habilita el cierre del mes actual y, hasta el día 5 inclusive en hora de Bolivia, el del mes anterior. Filament muestra la cobertura de asistencia y pide confirmación antes de fijar los importes. Cada fila de la lista de meses abre su grilla a pantalla completa. El permiso `payroll.report` habilita la descarga en Excel.
+
+El permiso `payroll.reopen` habilita la reapertura de planillas cerradas o vencidas. Se exige un motivo y se registran el usuario, la fecha y el motivo en la auditoría. La planilla reabierta permite cambios y un nuevo cierre fuera del plazo ordinario. Cada cierre guarda su propia versión.

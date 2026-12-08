@@ -49,8 +49,13 @@ final class MonthlyPayrollPeriod
             ->get(['year', 'month', 'status', 'closed_at'])
             ->keyBy(fn (stdClass $period): string => sprintf('%04d-%02d', $period->year, $period->month));
         $keys = [...$periods->keys(), $current->format('Y-m')];
-        if ($hasOpening && $now->lessThanOrEqualTo($this->deadline($previous))) {
+        if ($hasOpening) {
             $keys[] = $previous->format('Y-m');
+            if ($periods->isNotEmpty()) {
+                for ($month = $this->start((string) $periods->keys()->min()); $month->lessThan($current); $month = $month->addMonth()) {
+                    $keys[] = $month->format('Y-m');
+                }
+            }
         }
         rsort($keys, SORT_STRING);
         $months = [];
@@ -76,7 +81,7 @@ final class MonthlyPayrollPeriod
         $status = $this->status($start, $now, $period?->status, $this->upload->openingBatch($companyId) !== null);
         $data = $this->emptyCalculation();
         $run = null;
-        if ($status === 'open') {
+        if (in_array($status, ['open', 'reopened'], true)) {
             $data = $this->calculate($companyId, $start, $period?->id);
         }
         if ($status === 'closed') {
@@ -96,7 +101,17 @@ final class MonthlyPayrollPeriod
             'status' => $status,
             'closed_at' => $period?->closed_at,
             'closed_by' => $period?->closed_by_user_id === null ? null : DB::table('users')->where('id', $period->closed_by_user_id)->value('name'),
+            'reopening' => $period === null ? null : $this->latestReopening((int) $period->id),
         ];
+    }
+
+    private function latestReopening(int $periodId): ?stdClass
+    {
+        return DB::table('audit_logs as audit')
+            ->leftJoin('users as actor', 'actor.id', '=', 'audit.actor_user_id')
+            ->where(['audit.entity_type' => 'payroll_period', 'audit.entity_id' => $periodId, 'audit.action' => 'reopen'])
+            ->orderByDesc('audit.id')->first(['audit.id', 'audit.created_at', 'actor.name',
+                DB::raw("audit.new_values_json->>'reason' as reason")]);
     }
 
     private function status(CarbonImmutable $start, CarbonImmutable $now, ?string $stored, bool $hasOpening): string
@@ -104,6 +119,7 @@ final class MonthlyPayrollPeriod
         return match (true) {
             $stored === 'CLOSED' => 'closed',
             $start->greaterThan($now) => 'future',
+            $stored === 'REOPENED' => 'reopened',
             $now->greaterThan($this->deadline($start)) => 'expired',
             ! $hasOpening => 'setup',
             default => 'open',
@@ -114,7 +130,7 @@ final class MonthlyPayrollPeriod
     public function fingerprint(array $data): string
     {
         return hash('sha256', json_encode([
-            $data['rows'], $data['through'], $data['review'], $data['missing_attendance'],
+            $data['rows'], $data['through'], $data['review'], $data['missing_attendance'], $data['reopening']->id ?? null,
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -221,7 +237,7 @@ final class MonthlyPayrollPeriod
         $previous = $current->subMonth();
         $first = $now->greaterThan($this->deadline($previous)) ? $current : $previous;
         $records = DB::table('monthly_payroll_inputs as i')->join('payroll_periods as p', 'p.id', '=', 'i.period_id')
-            ->where('p.company_id', $companyId)->where('p.status', 'OPEN')->where('i.employee_id', $employeeId)
+            ->where('p.company_id', $companyId)->whereIn('p.status', ['OPEN', 'REOPENED'])->where('i.employee_id', $employeeId)
             ->whereBetween('p.period_start', [$first->toDateString(), $current->toDateString()])
             ->get(['i.id', 'i.period_id', 'i.inputs']);
         foreach ($records as $record) {
@@ -426,6 +442,9 @@ final class MonthlyPayrollPeriod
         DB::transaction(function () use ($companyId, $start, $actor, $fingerprint): void {
             $period = $this->lockOpenPeriod($companyId, $start);
             $data = $this->calculate($companyId, $start, $period->id);
+            if ($period->status === 'REOPENED') {
+                $data['reopening'] = $this->latestReopening((int) $period->id);
+            }
             if (! hash_equals($this->fingerprint($data), $fingerprint)) {
                 $this->reject('La planilla cambió. Revise los importes actualizados y vuelva a confirmar el cierre.');
             }
@@ -433,14 +452,14 @@ final class MonthlyPayrollPeriod
                 $this->reject('Complete los datos pendientes de los empleados antes de cerrar la planilla.');
             }
             $closedAt = now('UTC');
-            if ($closedAt->greaterThan($this->deadline($start))) {
+            if ($period->status !== 'REOPENED' && $closedAt->greaterThan($this->deadline($start))) {
                 $this->reject('El período está fuera del plazo de edición y cierre.');
             }
             $version = (int) DB::table('payroll_runs')->where('period_id', $period->id)->max('run_version') + 1;
             $run = DB::table('payroll_runs')->insertGetId([
                 'period_id' => $period->id, 'run_version' => $version, 'status' => 'CLOSED',
                 'calculation_config_json' => json_encode([
-                    'origin' => 'live', 'formula_version' => 3, 'base_days' => PayrollCalculation::BASE_DAYS,
+                    'origin' => 'live', 'formula_version' => 4, 'base_days' => PayrollCalculation::BASE_DAYS,
                     'opening_batch_id' => $this->upload->openingBatch($companyId),
                     'attendance' => array_intersect_key($data, array_flip(['through', 'review', 'missing_attendance'])),
                 ], JSON_THROW_ON_ERROR),
@@ -461,29 +480,64 @@ final class MonthlyPayrollPeriod
                 'status' => 'CLOSED', 'closed_at' => $closedAt, 'closed_by_user_id' => $actor,
             ]);
             $this->audit->record($actor, 'payroll_period', $period->id, 'close',
-                ['status' => 'OPEN'], ['status' => 'CLOSED', 'run_id' => $run]);
+                ['status' => $period->status], ['status' => 'CLOSED', 'run_id' => $run]);
         });
     }
 
-    private function lockOpenPeriod(int $companyId, CarbonImmutable $start): stdClass
+    public function reopen(int $companyId, CarbonImmutable $start, int $actor, string $reason): void
+    {
+        $reason = trim($reason);
+        validator(['reason' => $reason], ['reason' => ['required', 'string', 'max:2000']])->validate();
+
+        DB::transaction(function () use ($companyId, $start, $actor, $reason): void {
+            $period = $this->lockPeriod($companyId, $start);
+            $status = $this->status($start, CarbonImmutable::now(self::ZONE), $period?->status, true);
+            if (! in_array($status, ['closed', 'expired'], true)) {
+                $this->reject('Solo se pueden reabrir planillas cerradas o vencidas.');
+            }
+
+            $id = $period->id ?? $this->createPeriod($companyId, $start, 'REOPENED');
+            if ($period !== null) {
+                DB::table('payroll_periods')->where('id', $id)->update([
+                    'status' => 'REOPENED', 'closed_at' => null, 'closed_by_user_id' => null,
+                ]);
+            }
+            $this->audit->record($actor, 'payroll_period', $id, 'reopen', [
+                'status' => strtoupper($status), 'closed_at' => $period?->closed_at, 'closed_by_user_id' => $period?->closed_by_user_id,
+            ], ['status' => 'REOPENED', 'reason' => $reason]);
+        });
+    }
+
+    private function lockPeriod(int $companyId, CarbonImmutable $start): ?stdClass
     {
         abort_unless(DB::table('companies')->where('active', true)->where('id', $companyId)->lockForUpdate()->first() !== null, 404);
-        $now = CarbonImmutable::now(self::ZONE);
-        if ($start->greaterThan($now) || $now->greaterThan($this->deadline($start))) {
-            $this->reject('El período está fuera del plazo de edición y cierre.');
-        }
-        $period = $this->period($companyId, $start)->lockForUpdate()->first();
-        if ($period !== null && $period->status !== 'OPEN') {
-            $this->reject('El período ya se cerró.');
-        }
         if ($this->upload->openingBatch($companyId) === null) {
             $this->reject('Complete la carga inicial de planillas.');
         }
 
-        return $period ?? (object) ['id' => DB::table('payroll_periods')->insertGetId([
+        return $this->period($companyId, $start)->lockForUpdate()->first();
+    }
+
+    private function lockOpenPeriod(int $companyId, CarbonImmutable $start): stdClass
+    {
+        $period = $this->lockPeriod($companyId, $start);
+        $now = CarbonImmutable::now(self::ZONE);
+        if ($start->greaterThan($now) || ($period?->status !== 'REOPENED' && $now->greaterThan($this->deadline($start)))) {
+            $this->reject('El período está fuera del plazo de edición y cierre.');
+        }
+        if ($period !== null && ! in_array($period->status, ['OPEN', 'REOPENED'], true)) {
+            $this->reject('El período ya se cerró.');
+        }
+
+        return $period ?? (object) ['id' => $this->createPeriod($companyId, $start, 'OPEN'), 'status' => 'OPEN'];
+    }
+
+    private function createPeriod(int $companyId, CarbonImmutable $start, string $status): int
+    {
+        return (int) DB::table('payroll_periods')->insertGetId([
             'company_id' => $companyId, 'year' => $start->year, 'month' => $start->month,
-            'period_start' => $start->toDateString(), 'period_end' => $start->endOfMonth()->toDateString(), 'status' => 'OPEN',
-        ])];
+            'period_start' => $start->toDateString(), 'period_end' => $start->endOfMonth()->toDateString(), 'status' => $status,
+        ]);
     }
 
     private function period(int $companyId, CarbonImmutable $start): Builder
@@ -539,7 +593,6 @@ final class MonthlyPayrollPeriod
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
             ->leftJoin('branches as b', 'b.id', '=', 'p.branch_id')
             ->leftJoin('positions as j', 'j.id', '=', 'p.position_id')
-            ->leftJoin('employee_payroll_profiles as settings', 'settings.employee_id', '=', 'e.id')
             ->leftJoinSub($opening, 'opening', 'opening.employee_id', '=', 'e.id')
             ->leftJoinSub($attendance, 'att', 'att.employee_id', '=', 'e.id')
             ->leftJoinSub($commissions, 'commission', 'commission.employee_id', '=', 'e.id')
@@ -548,7 +601,7 @@ final class MonthlyPayrollPeriod
             ->select([
                 'e.id', 'e.employee_code', 'e.hire_date', 'e.termination_date', 'e.archived_at', 'e.nationality', 'e.date_of_birth',
                 'p.sex', 'p.advance_flag as employee_advance_flag', 'p.default_advance', 'b.id as branch_id', 'b.name as branch', 'j.name as position',
-                'company.code as company_code', 'settings.seniority_percent',
+                'company.code as company_code',
                 'opening.snapshot_json as opening_snapshot', 'changes.inputs', 'att.absences', 'att.late', 'att.review', 'att.through_date', 'att.attendance_branch_id',
                 'opening.row_number as opening_row_number', 'opening.advance_flag', 'commission.amount as commission_amount',
                 'commission.batch_id as commission_batch_id',
@@ -593,14 +646,11 @@ final class MonthlyPayrollPeriod
             }
             $effectiveInputs['other_bonuses'] = $inputs['other_bonuses'] ?? $employee->commission_amount;
         }
-        $seniorityPercent = $inputs['seniority_percent'] ?? $employee->seniority_percent;
-        if ($seniorityPercent === null && isset($storedInputs['seniority']) && BigDecimal::of($storedInputs['seniority'])->isZero()) {
-            $seniorityPercent = '0';
-        }
         $salary = $inputs['salary'] ?? $employee->salary;
         $hireDate = $inputs['hire_date'] ?? $employee->hire_date;
         $advance = $inputs['advance'] ?? $employee->default_advance ?? '0';
         $end = $start->endOfMonth();
+        $seniorityPercent = $hireDate === null ? null : $this->calculation->seniorityPercent($hireDate, $end);
         $departure = $employee->termination_date ?? ($employee->archived_at === null ? null : substr($employee->archived_at, 0, 10));
         $joined = $hireDate !== null && $hireDate >= $start->toDateString() && $hireDate <= $end->toDateString();
         $left = $departure !== null && $departure <= $end->toDateString();
@@ -612,9 +662,6 @@ final class MonthlyPayrollPeriod
         }
         $days = $inputs['paid_days'] ?? (string) $defaultDays;
         $issues = [];
-        if ($seniorityPercent === null) {
-            $issues[] = 'Antigüedad pendiente';
-        }
         if ($salary === null) {
             $issues[] = 'Falta el haber básico';
         }

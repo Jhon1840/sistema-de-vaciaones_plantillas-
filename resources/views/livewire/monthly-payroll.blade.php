@@ -1,4 +1,4 @@
-<main class="workforce-payroll-workspace" @if ($preview['status'] === 'open' && ! $this->getMountedAction()) wire:poll.30s.visible @endif>
+<main class="workforce-payroll-workspace" @if ($isEditable && ! $this->getMountedAction()) wire:poll.30s.visible @endif>
     <header class="workforce-payroll-toolbar">
         <div class="workforce-payroll-title">
             <x-filament::button tag="a" color="gray" size="sm" :href="route('admin.payroll.index')" icon="heroicon-o-arrow-left">
@@ -9,6 +9,8 @@
                 <x-filament::badge color="warning">Sin cerrar</x-filament::badge>
             @elseif ($preview['status'] === 'closed')
                 <x-filament::badge color="success">Cerrado</x-filament::badge>
+            @elseif ($preview['status'] === 'reopened')
+                <x-filament::badge color="info">Reabierta</x-filament::badge>
             @endif
         </div>
         <div class="workforce-actions">
@@ -26,28 +28,36 @@
                 </x-filament::button>
             @endif
             @can('payroll.report')
-                @if ($preview['closed_run_id'] && $preview['rows'])
-                    <x-workforce.payroll-slips :run="$preview['closed_run_id']" :rows="$preview['rows']" />
+                @if ($preview['closed_run_id'] && $rows)
+                    <x-workforce.payroll-slips :run="$preview['closed_run_id']" :rows="$rows" :filters="$filterQuery" />
                 @endif
-                @if ($preview['rows'])
-                    <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.report', $month)" icon="heroicon-o-arrow-down-tray">
-                        {{ $filtered ? 'Descargar Excel completo' : 'Descargar Excel' }}
+                @if ($rows)
+                    <x-filament::button tag="a" color="gray" :href="route('admin.payroll.month.report', ['month' => $month] + $filterQuery)" icon="heroicon-o-arrow-down-tray">
+                        Descargar Excel
                     </x-filament::button>
                 @endif
             @endcan
             @can('access.manage')
-                @if ($preview['status'] === 'open')
+                @if ($isEditable)
                     <x-filament::button type="button" icon="heroicon-o-arrow-up-tray" wire:click="mountAction('uploadCommissions')">
                         {{ $commissionHistory ? 'Subir otro documento de comisiones' : 'Subir documento de comisiones' }}
                     </x-filament::button>
                 @endif
             @endcan
             @can('payroll.close')
-                @if ($preview['status'] === 'open' && $preview['rows'])
+                @if ($isEditable && $preview['rows'])
                     <x-filament::button type="button" color="warning" icon="heroicon-o-lock-closed"
                         wire:click="mountAction('closeMonth', { fingerprint: '{{ $fingerprint }}' })"
                         :disabled="$preview['pending'] > 0">
                         Cerrar mes
+                    </x-filament::button>
+                @endif
+            @endcan
+            @can('payroll.reopen')
+                @if (in_array($preview['status'], ['closed', 'expired'], true))
+                    <x-filament::button type="button" color="warning" icon="heroicon-o-lock-open"
+                        wire:click="mountAction('reopenMonth')">
+                        Reabrir planilla
                     </x-filament::button>
                 @endif
             @endcan
@@ -56,7 +66,8 @@
 
     @switch($preview['status'])
         @case('open')
-            <p class="workforce-muted">En vivo · Cierre disponible hasta el {{ $deadline }}.</p>
+        @case('reopened')
+            <p class="workforce-muted">{{ $preview['status'] === 'open' ? "En vivo · Cierre disponible hasta el {$deadline}." : 'En vivo · Disponible para editar y volver a cerrar.' }}</p>
             @if ($preview['pending'])
                 <div class="workforce-notice workforce-payroll-pending-notice">
                     <p role="status">
@@ -96,6 +107,13 @@
             @break
     @endswitch
 
+    @if ($preview['reopening'])
+        <div class="workforce-notice">
+            <p>Última reapertura el {{ \Carbon\CarbonImmutable::parse($preview['reopening']->created_at, 'UTC')->setTimezone(\App\Services\MonthlyPayrollPeriod::ZONE)->format('d/m/Y H:i') }} por {{ $preview['reopening']->name ?? 'Usuario registrado en auditoría' }}.</p>
+            <p><strong>Motivo</strong> {{ $preview['reopening']->reason }}</p>
+        </div>
+    @endif
+
     @if ($commissionHistory)
         <details class="workforce-stack">
             <summary>Historial de comisiones</summary>
@@ -120,7 +138,7 @@
     @endif
 
     @if ($preview['rows'] && $canSeeDetails)
-        @php($canEdit = $preview['status'] === 'open' && auth()->user()->can('payroll.edit'))
+        @php($canEdit = $isEditable && auth()->user()->can('payroll.edit'))
         <p class="workforce-muted">
             {{ $preview['through'] ? 'Asistencia hasta el ' . $preview['through'] : 'Sin asistencia cargada' }}
             · {{ $preview['review'] }} días por revisar · {{ $preview['missing_attendance'] }} empleados sin registros
@@ -190,10 +208,10 @@
         @else
             <p role="status">No hay empleados que coincidan con los filtros.</p>
         @endif
-    @elseif ($preview['status'] === 'open' && $preview['rows'] === [])
+    @elseif ($isEditable && $preview['rows'] === [])
         <p>El período no tiene empleados para calcular.</p>
     @endif
-    @if ($preview['status'] === 'open' && $canSeeDetails)
+    @if ($isEditable && $canSeeDetails)
         <x-filament::modal id="payroll-pending-employees" heading="Empleados con datos pendientes"
             width="lg" class="workforce-payroll-pending-modal" sticky-header sticky-footer>
             @if ($preview['pending'])

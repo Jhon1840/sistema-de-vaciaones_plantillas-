@@ -4,10 +4,11 @@ namespace App\Services;
 
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use DateTimeImmutable;
 
 final class PayrollCalculation
 {
-    public const CALCULATED_TOTALS = ['basic', 'seniority', 'gross', 'afp', 'deductions', 'net'];
+    public const CALCULATED_TOTALS = ['basic', 'seniority_percent', 'seniority', 'gross', 'afp', 'deductions', 'net'];
 
     public const BASE_DAYS = 30;
 
@@ -33,6 +34,23 @@ final class PayrollCalculation
         'other_deductions' => 'Otros descuentos adicionales',
         'advance' => 'Anticipo de sueldo',
     ];
+
+    public function seniorityPercent(string $hireDate, DateTimeImmutable $periodEnd): string
+    {
+        $start = new DateTimeImmutable($hireDate, $periodEnd->getTimezone());
+        $years = $start <= $periodEnd ? $start->diff($periodEnd)->y : 0;
+
+        return match (true) {
+            $years >= 25 => '50',
+            $years >= 20 => '42',
+            $years >= 15 => '34',
+            $years >= 11 => '26',
+            $years >= 8 => '18',
+            $years >= 5 => '11',
+            $years >= 2 => '5',
+            default => '0',
+        };
+    }
 
     /**
      * @param  array<string, mixed>  $inputs

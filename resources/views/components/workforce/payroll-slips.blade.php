@@ -1,4 +1,4 @@
-@props(['run', 'rows'])
+@props(['run', 'rows', 'filters' => []])
 
 @php
     $modalId = 'payroll-slips-'.$run;
@@ -8,10 +8,10 @@
         $row['cells']['code'] ?? null,
         $row['cells']['document'] ?? null,
     ]))]);
-    $selected = array_values(array_map('strval', array_filter((array) old('employees', []), 'is_scalar')));
+    $selected = array_values(array_intersect(array_map('strval', array_filter((array) old('employees', []), 'is_scalar')), $labels->keys()->all()));
 @endphp
 
-<div x-data="{
+<div wire:key="{{ $modalId }}-{{ md5(json_encode($filters)) }}" x-data="{
         search: '',
         selected: @js($selected),
         labels: @js($labels->values()->all()),
@@ -34,6 +34,9 @@
 
         <form id="{{ $formId }}" method="post" action="{{ route('admin.payroll.slips', $run) }}" class="workforce-payroll-slip-form">
         @csrf
+        @foreach ($filters as $field => $value)
+            <input type="hidden" name="{{ $field }}" value="{{ $value }}">
+        @endforeach
         @if ($errors->payroll_slips->any())
             <ul role="alert" class="workforce-notice">
                 @foreach ($errors->payroll_slips->all() as $message)

@@ -78,8 +78,8 @@ final class MonthlyAttendanceImport
     private function resetPayrollAbsenceOverrides(int $companyId, string $monthStart, Builder $days): void
     {
         $openPeriods = DB::table('payroll_periods')->where([
-            'company_id' => $companyId, 'period_start' => $monthStart, 'status' => 'OPEN',
-        ])->select('id');
+            'company_id' => $companyId, 'period_start' => $monthStart,
+        ])->whereIn('status', ['OPEN', 'REOPENED'])->select('id');
         DB::table('monthly_payroll_inputs')->whereIn('period_id', $openPeriods)
             ->whereIn('employee_id', $days->select('employee_id'))
             ->whereRaw("jsonb_exists(inputs, 'absence_discount')")

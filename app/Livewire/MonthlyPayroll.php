@@ -9,6 +9,7 @@ use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
 use App\Services\PayrollCalculation;
+use App\Services\PayrollRowFilter;
 use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Actions\Concerns\InteractsWithActions;
@@ -32,6 +33,7 @@ use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Livewire\Attributes\Locked;
+use Livewire\Attributes\Url;
 use Livewire\Component;
 
 final class MonthlyPayroll extends Component implements HasActions, HasSchemas, HasTable
@@ -43,8 +45,10 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
     #[Locked]
     public ?string $month = null;
 
+    #[Url(except: '')]
     public string $branch = '';
 
+    #[Url(except: '')]
     public string $advance = '';
 
     public function boot(): void
@@ -139,6 +143,28 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 }
 
                 Notification::make()->success()->title('El mes se cerró correctamente.')->send();
+            });
+    }
+
+    public function reopenMonthAction(): Action
+    {
+        return Action::make('reopenMonth')->authorize('payroll.reopen')
+            ->modalHeading(fn (): string => 'Reabrir '.$this->monthLabel())
+            ->modalDescription('La planilla se recalculará con los datos disponibles del mes y admitirá cambios. Si ya hubo un cierre, se conservará esa versión.')
+            ->modalSubmitActionLabel('Reabrir planilla')
+            ->schema([Textarea::make('reason')->label('Motivo de reapertura')->required()->maxLength(2000)])
+            ->action(function (array $data, Action $action): void {
+                Gate::authorize('payroll.reopen');
+                $payroll = app(MonthlyPayrollPeriod::class);
+                try {
+                    $payroll->reopen(app(OperatingCompany::class)->id(), $payroll->start($this->selectedMonth()),
+                        (int) auth()->id(), $data['reason']);
+                } catch (ValidationException $exception) {
+                    Notification::make()->warning()->title($exception->getMessage())->send();
+                    $action->halt();
+                }
+
+                Notification::make()->success()->title('La planilla se reabrió.')->send();
             });
     }
 
@@ -326,20 +352,20 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
         $start = $payroll->start($this->month);
         $preview = $this->preview();
         $canSeeDetails = Gate::any(['payroll.report', 'payroll.edit', 'payroll.close']);
-        $canManageEmployees = $preview['status'] === 'open' && Gate::allows('payroll.edit');
+        $isEditable = in_array($preview['status'], ['open', 'reopened'], true);
+        $canManageEmployees = $isEditable && Gate::allows('payroll.edit');
         $branches = [];
         $rows = [];
-        $advanceFilter = PayrollAdvanceFilter::tryFrom($this->advance);
+        $filter = new PayrollRowFilter($this->branch, PayrollAdvanceFilter::tryFrom($this->advance));
         if ($canSeeDetails) {
             foreach ($preview['rows'] as $row) {
                 $cells = $row['cells'];
                 $branch = trim($cells['branch'] ?? '');
-                $key = mb_strtolower($branch);
+                $key = PayrollRowFilter::branchKey($branch);
                 if ($key !== '') {
                     $branches[$key] ??= $branch;
                 }
-                if (($this->branch === '' || $key === $this->branch)
-                    && ($advanceFilter === null || $advanceFilter->matches($cells['advance_flag'] ?? null, $cells['advance']))) {
+                if ($filter->matches($cells)) {
                     $rows[] = $row;
                 }
             }
@@ -351,14 +377,16 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
             'commissionHistory' => Gate::allows('access.manage') ? $payroll->commissionHistory(app(OperatingCompany::class)->id(), $start) : [],
             'monthLabel' => $this->monthLabel(),
             'canSeeDetails' => $canSeeDetails,
+            'isEditable' => $isEditable,
             'canManageEmployees' => $canManageEmployees,
             'hasExcludedEmployees' => $canManageEmployees && $payroll->excludedEmployees(app(OperatingCompany::class)->id(), $start) !== [],
             'deadline' => $payroll->deadline($start)->format('d/m/Y'),
-            'fingerprint' => $preview['status'] === 'open' ? $payroll->fingerprint($preview) : '',
+            'fingerprint' => $isEditable ? $payroll->fingerprint($preview) : '',
             'columns' => GeneratedPayrollWorkbook::COLUMNS,
             'branches' => $branches,
             'advanceOptions' => PayrollAdvanceFilter::options(),
-            'filtered' => $this->branch !== '' || $advanceFilter !== null,
+            'filterQuery' => $filter->query(),
+            'filtered' => $filter->query() !== [],
             'rows' => $rows,
             'totals' => app(GeneratedPayrollWorkbook::class)->totals($rows),
         ]);
@@ -400,7 +428,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
     private function row(array $arguments): array
     {
         $preview = $this->preview();
-        abort_unless($preview['status'] === 'open', 404);
+        abort_unless(in_array($preview['status'], ['open', 'reopened'], true), 404);
         foreach ($preview['rows'] as $row) {
             if ($row['employee_id'] === (int) ($arguments['employee'] ?? 0)) {
                 return $row;

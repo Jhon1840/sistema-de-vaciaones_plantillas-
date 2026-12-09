@@ -210,7 +210,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 $field->helperText('Deja el campo vacío para usar los días calculados según las fechas de alta y baja.');
             }
             if ($key === 'other_bonuses') {
-                $field->helperText('Si el empleado figura en el Excel de comisiones vigente, se muestra el importe del archivo.');
+                $field->helperText('Si hay una comisión importada, ingresa el total de la comisión y los bonos extra.');
             }
             if ($key === 'advance') {
                 $field->helperText('Al guardar un importe, también se actualiza el anticipo habitual en la ficha del empleado.');
@@ -291,7 +291,7 @@ final class MonthlyPayroll extends Component implements HasActions, HasSchemas, 
                 }
 
                 if ($field === 'other_bonuses' && ($row['commission_amount'] ?? null) !== null) {
-                    return $description.' Importe del Excel vigente: '.$row['commission_amount'].'. Deja el campo vacío para recuperar ese importe.';
+                    return $description.' Importe del Excel vigente: '.$row['commission_amount'].'. Si hay bonos extra, ingresa la suma de la comisión y los bonos. Deja el campo vacío para recuperar el importe del Excel.';
                 }
                 if ($field === 'advance') {
                     return $description.' Al guardar un importe, también se actualiza el anticipo habitual en la ficha del empleado. Deja el campo vacío para usar el importe de la ficha.';

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Dompdf\Dompdf;
 use Illuminate\Support\Facades\DB;
@@ -51,6 +52,14 @@ final class PayrollSlip
                     if (isset($historical[$historicalField])) {
                         $cells[$field] = $historical[$historicalField];
                     }
+                }
+
+                if (is_numeric($snapshot['commission_amount'] ?? null) && is_numeric($cells['other_bonuses'] ?? null)) {
+                    $total = BigDecimal::of($cells['other_bonuses']);
+                    // Older closures could record a manual total below the imported amount.
+                    $commission = BigDecimal::min($total, $snapshot['commission_amount']);
+                    $cells['commissions'] = (string) $commission;
+                    $cells['other_bonuses'] = (string) $total->minus($commission);
                 }
 
                 return ['employee_id' => (int) $item->employee_id, 'cells' => $cells];

@@ -384,11 +384,17 @@ final class MonthlyPayrollPeriod
             $prior = $before === null ? [] : json_decode($before->inputs, true, flags: JSON_THROW_ON_ERROR);
             $commissionOverride = null;
             if (in_array('other_bonuses', $fields, true)) {
-                $batchId = $this->currentCommissionRows($companyId, $period->id)->where('employee_id', $employeeId)->value('batch_id');
-                if ($batchId !== null) {
+                $commission = $this->currentCommissionRows($companyId, $period->id)->where('employee_id', $employeeId)
+                    ->selectRaw("batch_id, row_data_json->>'amount' as amount")->first();
+                if ($commission !== null) {
                     $amount = trim((string) ($data['other_bonuses'] ?? ''));
                     if ($amount !== '') {
-                        $commissionOverride = ['batch_id' => (int) $batchId, 'amount' => $amount];
+                        if (BigDecimal::of($amount)->isLessThan($commission->amount)) {
+                            throw ValidationException::withMessages([
+                                'other_bonuses' => 'El total de Otros bonos debe ser igual o mayor que la comisión del Excel (Bs '.$commission->amount.').',
+                            ]);
+                        }
+                        $commissionOverride = ['batch_id' => (int) $commission->batch_id, 'amount' => $amount];
                     }
                     unset($data['other_bonuses']);
                     $fields = array_diff($fields, ['other_bonuses']);

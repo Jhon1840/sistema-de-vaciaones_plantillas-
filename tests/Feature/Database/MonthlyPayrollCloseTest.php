@@ -9,6 +9,7 @@ use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollWorkbook;
 use App\Services\PayrollImportService;
+use App\Services\PayrollSlip;
 use Filament\Forms\Components\ToggleButtons;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -567,7 +568,7 @@ class MonthlyPayrollCloseTest extends TestCase
         $this->freezeAt('2026-11-29 16:00:00');
         $admin = $this->administrativeUser(['name' => 'Primera administradora']);
         [$company, $employee] = $this->opening($admin);
-        foreach (['010', '11'] as $code) {
+        foreach (['010', '11', '12'] as $code) {
             $id = DB::table('employees')->insertGetId([
                 'company_id' => $company, 'employee_code' => $code, 'document_type' => 'CI',
                 'first_name' => 'Empleado '.$code, 'first_surname' => 'Demo', 'status' => 'ACTIVE', 'hire_date' => '2025-01-01',
@@ -607,14 +608,20 @@ class MonthlyPayrollCloseTest extends TestCase
         $this->assertSame('100.01', $rows['009']['other_bonuses']);
 
         $secondEmployee = (int) DB::table('employees')->where('employee_code', '010')->soleValue('id');
-        $payroll->saveCell($company, $month, $secondEmployee, $admin->id, 'other_bonuses', '200.00');
+        try {
+            $payroll->saveCell($company, $month, $secondEmployee, $admin->id, 'other_bonuses', '200.00');
+            $this->fail('El total inferior a la comisión debía rechazarse.');
+        } catch (ValidationException $exception) {
+            $this->assertArrayHasKey('other_bonuses', $exception->errors());
+        }
+        $payroll->saveCell($company, $month, $secondEmployee, $admin->id, 'other_bonuses', '250.00');
         $rows = array_column(array_column($payroll->preview($company, $month)['rows'], 'cells'), null, 'code');
-        $this->assertSame('200.00', $rows['010']['other_bonuses']);
+        $this->assertSame('250.00', $rows['010']['other_bonuses']);
 
         $secondAdmin = $this->administrativeUser(['name' => 'Segundo administrador']);
         $this->freezeAt('2026-11-29 17:15:00');
         $this->actingAs($secondAdmin);
-        $second = $this->commissionFile('reemplazo.xlsx', [['010', 0], [11, 127.345]]);
+        $second = $this->commissionFile('reemplazo.xlsx', [['010', 0], [11, 127.345], [12, 500]]);
         $payroll->importCommissions($second, $company, $month, $secondAdmin->id);
         $preview = $payroll->preview($company, $month);
         $rows = array_column(array_column($preview['rows'], 'cells'), null, 'code');
@@ -662,7 +669,20 @@ class MonthlyPayrollCloseTest extends TestCase
             unlink($path);
         }
 
+        $thirdEmployee = (int) DB::table('employees')->where('employee_code', '11')->soleValue('id');
+        $payroll->saveCell($company, $month, $thirdEmployee, $secondAdmin->id, 'other_bonuses', '177.35');
+        $preview = $payroll->preview($company, $month);
         $payroll->close($company, $month, $secondAdmin->id, $payroll->fingerprint($preview));
+        $run = $payroll->preview($company, $month)['closed_run_id'];
+        $slips = array_column(array_column(app(PayrollSlip::class)->rows($run), 'cells'), null, 'code');
+        $this->assertArrayNotHasKey('commissions', $slips['009']);
+        $this->assertSame('75.00', $slips['009']['other_bonuses']);
+        $this->assertSame('0.00', $slips['010']['commissions']);
+        $this->assertSame('0.00', $slips['010']['other_bonuses']);
+        $this->assertSame('127.35', $slips['11']['commissions']);
+        $this->assertSame('50.00', $slips['11']['other_bonuses']);
+        $this->assertSame('500.00', $slips['12']['commissions']);
+        $this->assertSame('0.00', $slips['12']['other_bonuses']);
         $this->get($url)->assertOk()->assertSee('Historial de comisiones')->assertSee('reemplazo.xlsx')
             ->assertDontSee('Subir otro documento de comisiones');
         $this->expectExceptionMessage('El período ya se cerró.');

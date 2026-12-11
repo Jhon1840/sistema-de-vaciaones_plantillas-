@@ -108,8 +108,11 @@ final class GeneratedPayrollWorkbook
         return $this->downloadSheet('Planilla '.$period, "planilla-{$period}.xlsx", $sheetRows);
     }
 
-    /** @param iterable<Row> $rows */
-    public function downloadSheet(string $sheet, string $filename, iterable $rows): BinaryFileResponse
+    /**
+     * @param  iterable<Row>  $rows
+     * @param  array<string, iterable<Row>>  $additionalSheets
+     */
+    public function downloadSheet(string $sheet, string $filename, iterable $rows, array $additionalSheets = []): BinaryFileResponse
     {
         $path = tempnam(sys_get_temp_dir(), 'planilla-');
         if ($path === false) {
@@ -121,6 +124,12 @@ final class GeneratedPayrollWorkbook
             $writer->getCurrentSheet()->setName($sheet);
             foreach ($rows as $row) {
                 $writer->addRow($row);
+            }
+            foreach ($additionalSheets as $name => $sheetRows) {
+                $writer->addNewSheetAndMakeItCurrent()->setName($name);
+                foreach ($sheetRows as $row) {
+                    $writer->addRow($row);
+                }
             }
             $writer->close();
         } catch (Throwable $exception) {

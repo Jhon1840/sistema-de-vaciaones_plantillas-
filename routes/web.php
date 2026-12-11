@@ -6,6 +6,7 @@ use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\EmployeeImportController;
 use App\Http\Controllers\Admin\LeaveCalendarController;
 use App\Http\Controllers\Admin\LeaveRequestController;
+use App\Http\Controllers\Admin\MinistryPayrollReportController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
 use App\Http\Controllers\Admin\UserAccountController;
 use App\Http\Controllers\Admin\VacationHistoryController;
@@ -46,6 +47,13 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.show');
     Route::get('payroll/month/{month}/report', [MonthlyPayrollController::class, 'monthReport'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->can('payroll.report')->name('payroll.month.report');
+    Route::prefix('payroll/month/{month}/ministry')->where(['month' => '[0-9]{4}-(0[1-9]|1[0-2])'])
+        ->can('payroll.view')->can('payroll.report')->name('payroll.ministry.')->group(function () {
+            Route::get('/', [MinistryPayrollReportController::class, 'show'])->name('show');
+            Route::post('/', [MinistryPayrollReportController::class, 'store'])->can('payroll.edit')->name('store');
+            Route::get('{format}', [MinistryPayrollReportController::class, 'download'])
+                ->whereIn('format', ['xlsx', 'csv', 'revision'])->name('download');
+        });
     Route::get('payroll/month/{month}/history', [MonthlyPayrollController::class, 'monthHistory'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.history');
     Route::get('payroll/{run}', [MonthlyPayrollController::class, 'show'])->whereNumber('run')->can('payroll.view')->can('payroll.report')->name('payroll.show');

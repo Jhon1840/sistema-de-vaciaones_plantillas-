@@ -28,6 +28,11 @@
                 </x-filament::button>
             @endif
             @can('payroll.report')
+                @if ($preview['closed_run_id'] && config('workforce.company_code') === \App\Services\MinistryPayrollReport::COMPANY)
+                    <x-filament::button tag="a" color="gray" :href="route('admin.payroll.ministry.show', $month)" icon="heroicon-o-document-text">
+                        Generar informe: Ministerio de Trabajo — Planilla mensual
+                    </x-filament::button>
+                @endif
                 @if ($preview['closed_run_id'] && $rows)
                     <x-workforce.payroll-slips :run="$preview['closed_run_id']" :rows="$rows" :filters="$filterQuery" />
                 @endif

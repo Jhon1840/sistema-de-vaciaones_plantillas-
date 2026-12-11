@@ -1,6 +1,6 @@
 ---
 name: planillas-ministerio-trabajo
-description: Analiza, reproduce o valida las hojas mensual y de aguinaldo del Ministerio de Trabajo a partir de PLANILLA SALARIAL en recursos Excel del repositorio. Incluye el origen de los campos, las fórmulas observadas y las diferencias entre las plantillas.
+description: Analiza las hojas del Ministerio de Trabajo de formatos.xlsx y prepara el informe mensual de LATCO desde un cierre del sistema. Incluye el cruce por CI, las reglas bolivianas y la validación de la plantilla OVT.
 ---
 
 # Planillas del Ministerio de Trabajo
@@ -14,7 +14,8 @@ La referencia interna es `PLANILLA SALARIAL`. En la copia inspeccionada, la fila
 - **Datos de identificación, laborales e importes base.** En `PLANILLA SALARIAL` están guardados como valores. El libro permite verificar su contenido y correspondencia, pero no demuestra cómo se cargaron originalmente.
 - **Bono de antigüedad.** `PLANILLA SALARIAL!AD2:AD67` enlaza con `CALCULO BONO DE ANTIGUEDAD!M2:M67` en la misma fila. La hoja auxiliar guarda valores y fórmulas del tipo `=J2*K2*L2`. `J` es sueldo mínimo nacional, `K` el factor de cálculo y `L` el porcentaje. Se verificó el cruce por documento con la hoja auxiliar.
 - **RC-IVA.** `PLANILLA SALARIAL!AR` contiene importes guardados y cuatro referencias directas a `RC-IVA!X`, la columna de impuesto retenido a pagar. Las referencias apuntan a filas específicas de la hoja auxiliar. Resuelve el vínculo o toma el importe de la planilla original según el alcance de la exportación. Evita inferir una relación por número de fila entre esas dos hojas.
-- **Planillas operativas externas.** El libro no enlaza las dos hojas del Ministerio con los Excel operativos de septiembre, octubre ni con `planilla de sueldos CON FORMULA.xlsx`. Las comparaciones por número de documento con esos tres archivos no establecieron correspondencias. Para una integración, confirma primero la fuente del período y el mapeo de campos con evidencia del mismo padrón.
+- **Cruce con octubre de 2026.** La hoja mensual corresponde al cierre de LATCO de octubre, importado desde `PLANILLA DE SUELDOS DATA PLANA (1).xlsx`. Los 66 registros coinciden por número base del CI. El archivo operativo añade sufijos de expedición. Conserva el complemento alfanumérico cuando forme parte del documento y valida las colisiones antes de usar el número base para vincular registros. Coinciden los días pagados, el haber básico, la antigüedad, los otros bonos y el RC-IVA, tomando los importes vacíos como cero.
+- **Diferencias de octubre.** El aporte AFP suma Bs 86.836,02 en el Excel y Bs 90.696,75 en el cierre. La columna `AU` del Excel coincide por fila con otros descuentos más anticipo del sistema. Los anticipos explican Bs 30.300,00 del total. La hoja auxiliar de RC-IVA tiene un encabezado de octubre de 2026 y 34 filas con campos de período de agosto de 2023. Usa el cierre para determinar el periodo de los importes.
 
 ## `MINISTERIO DE TRABAJO-MENSUAL`
 
@@ -35,6 +36,16 @@ La hoja de datos tiene 47 columnas (`A:AU`). Usa las mismas posiciones que `PLAN
 | `AU` | Otros descuentos. `PLANILLA SALARIAL!AU`. |
 
 `FORMATO-MINISTERIO DE TRABAJO M` tiene solo encabezados (`A1:AT1`) y omite `Codigo de Empleador`. Para esa variante, `A → A` y `C:AU → B:AT`. Mantén los encabezados y recalcula las referencias de fórmula si cambian las posiciones. `FORMATO PLANILLA DE SUELDO` tiene la misma secuencia de encabezados de 46 columnas.
+
+## Informe mensual desde un cierre del sistema
+
+En **Planillas**, abre un mes cerrado de LATCO y selecciona **Generar informe: Ministerio de Trabajo — Planilla mensual**. El informe usa la versión cerrada y conserva los importes de nómina como fuente. La vista de borrador tiene 46 columnas, muestra los pendientes y permite descargar la hoja de validación. Carga esa hoja completada y la plantilla oficial descargada del OVT de LATCO. Registra las referencias de asistencia, aportes y descuentos. Una reapertura y un nuevo cierre requieren volver a validar el informe.
+
+- **Caja de salud.** El aporte patronal es el 10 % del total ganado. Calcula por persona y coteja con la planilla de la caja. Para noviembre el total agregado antes del redondeo por fila es Bs 65.067,48. [Ley 924, art. 3](https://gacetaoficialdebolivia.gob.bo/normas/verGratis_gob/21520)
+- **AFP / Gestora.** La tasa laboral general es 12,71 %. El Aporte Nacional Solidario aplica tramos sobre los excedentes de Bs 13.000, Bs 25.000 y Bs 35.000. Para noviembre, el cierre suma Bs 86.099,58, con 12 casos de tramos solidarios y dos tasas reducidas. El borrador suma Bs 86.099,56 al redondear el aporte de cada fila a dos decimales. Aplicar la fórmula fija de octubre daría Bs 82.700,76 antes del redondeo por fila. Confirma por persona los aportes y los casos reducidos con el Formulario de Pago de Contribuciones, y usa el importe que corresponda a la columna oficial. [Boletín de la Gestora](https://www.gestora.bo/archivos/bajar?id=5731#page=13) · [Ley 1582](https://gacetaoficialdebolivia.gob.bo/normas/verGratis_gob/280468)
+- **Horas pagadas.** El OVT pide un promedio diario de horas trabajadas. Octubre muestra 8 en las 66 filas. Los horarios configurados para noviembre tienen turnos de 8 o 9 horas entre semana y 4 horas los sábados. Confirma el promedio del mes con asistencia o con el registro validado de horas. [Instructivo OVT, campo 27](https://ovt.mintrabajo.gob.bo/soporte/recursos/Instructivo%20de%20llenado%20planilla%20mensual.pdf#page=4)
+- **Otros descuentos.** La columna del OVT admite descuentos adicionales. En noviembre el cierre registra Bs 29.400,00 de anticipos y Bs 2.269,37 de faltas. Concilia las seis filas con faltas y 30 días pagados para que el ajuste se refleje una sola vez. Verifica también el ingreso del mes y los datos de afiliación, contrato y sucursal recuperados de octubre. [Instructivo OVT, campos 26 y 46](https://ovt.mintrabajo.gob.bo/soporte/recursos/Instructivo%20de%20llenado%20planilla%20mensual.pdf)
+- **Entrega.** Conserva los encabezados y el orden de la plantilla oficial. Exporta importes como valores con hasta dos decimales, sin separador de miles. Descarga el Excel para revisión y el CSV para importar al OVT. Conserva los archivos de trabajo en almacenamiento privado. [Manual de planillas mensuales del OVT](https://ovt.mintrabajo.gob.bo/soporte/recursos/Manual%20de%20Planillas%20Mensuales.pdf#page=10)
 
 ## `MINISTERIO DE TRABAJO-AGUINALDO`
 

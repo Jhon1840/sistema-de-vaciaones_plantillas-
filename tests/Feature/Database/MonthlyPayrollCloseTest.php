@@ -6,6 +6,7 @@ use App\Livewire\MonthlyPayroll;
 use App\Models\User;
 use App\Services\CommissionWorkbook;
 use App\Services\GeneratedPayrollWorkbook;
+use App\Services\MinistryPayrollReport;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollWorkbook;
 use App\Services\PayrollImportService;
@@ -764,6 +765,105 @@ class MonthlyPayrollCloseTest extends TestCase
         $closed = $payroll->preview($company, $month);
         $this->assertEquals($preview['rows'], $closed['rows']);
         $this->assertDatabaseHas('payroll_runs', ['id' => $closed['closed_run_id'], 'calculation_config_json->formula_version' => 5]);
+    }
+
+    public function test_ministry_report_uses_the_closed_snapshot_and_requires_validation_for_ovt(): void
+    {
+        $this->freezeAt('2026-11-30 12:00:00');
+        $admin = $this->administrativeUser();
+        [$company, $employee] = $this->opening($admin);
+        DB::table('employees')->where('id', $employee)->update([
+            'identity_document' => '0123456', 'identity_complement' => '1A',
+            'date_of_birth' => '1990-07-02', 'nationality' => 'BOLIVIA',
+        ]);
+        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'sex' => 'F']);
+        $url = route('admin.payroll.ministry.show', '2026-11');
+        $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
+        $this->actingAs($admin)->get($url)->assertNotFound();
+
+        $payroll = app(MonthlyPayrollPeriod::class);
+        $month = $payroll->start('2026-11');
+        $payroll->close($company, $month, $admin->id, $payroll->fingerprint($payroll->preview($company, $month)));
+        $snapshot = $payroll->preview($company, $month);
+        $this->get(route('admin.payroll.month.show', '2026-11'))->assertOk()->assertSee($url);
+        $draft = $this->get($url)->assertOk()->assertSee('Descargar borrador Excel')->assertSee('0123456-1A');
+        $report = app(MinistryPayrollReport::class)->report($company, '2026-11');
+        $version = $draft->viewData('revision');
+        $download = fn (string $format, string $revision) => route('admin.payroll.ministry.download', ['2026-11', $format, 'version' => $revision]);
+        $this->get($download('csv', $version))->assertConflict();
+
+        $excel = $this->get($download('xlsx', $version))->assertDownload('planilla-ministerio-2026-11-borrador.xlsx');
+        $path = $excel->baseResponse->getFile()->getPathname();
+        $reader = new Reader;
+        $reader->open($path);
+        $sheets = [];
+        foreach ($reader->getSheetIterator() as $sheet) {
+            $sheets[$sheet->getName()] = iterator_to_array($sheet->getRowIterator());
+        }
+        $reader->close();
+        unlink($path);
+        $this->assertCount(2, $sheets);
+        $this->assertCount(2, $sheets['MINISTERIO DE TRABAJO-MENSUAL']);
+
+        $headers = array_values($report['columns']);
+        $review = iterator_to_array(app(MinistryPayrollReport::class)->reviewRows($report));
+        $reviewFields = array_flip($review[0]);
+        foreach ([
+            'Cargo' => 'Operaria', 'Sucursal o ubicación adicional' => '1', 'Caja de salud' => '1',
+            'AFP a la que aporta' => '1', 'NUA/CUA' => '0011223', 'Modalidad de contrato' => '1',
+            'Tipo contrato' => '1', 'Horas pagadas' => '8',
+        ] as $label => $value) {
+            $review[1][$reviewFields[$label]] = $value;
+        }
+        $file = function (string $name, array $rows): UploadedFile {
+            $path = tempnam(sys_get_temp_dir(), 'ministry-');
+            try {
+                $writer = new Writer;
+                $writer->openToFile($path);
+                foreach ($rows as $row) {
+                    $writer->addRow(Row::fromValues($row));
+                }
+                $writer->close();
+
+                return UploadedFile::fake()->createWithContent($name, file_get_contents($path));
+            } finally {
+                unlink($path);
+            }
+        };
+        $upload = fn (array $rows) => [
+            'version' => $version, 'template' => $file('ovt.xlsx', [$headers]), 'review' => $file('validacion.xlsx', $rows),
+            'hours_reference' => 'Registro de noviembre', 'contributions_reference' => 'Caja y Gestora noviembre',
+            'discounts_reference' => 'Conciliación de noviembre', 'confirmed' => '1',
+        ];
+        $this->from($url)->post($url, $upload([$review[0], $review[1], $review[1]]))->assertSessionHasErrors('review');
+        $this->assertDatabaseCount('ministry_payroll_reports', 0);
+        $this->from($url)->post($url, $upload($review))->assertSessionHasNoErrors()->assertRedirect($url);
+        $confirmed = $this->get($url)->assertOk()->assertSee('Exportar Excel')->assertSee('Descargar CSV para OVT');
+        $confirmedVersion = $confirmed->viewData('revision');
+        $csv = $this->get($download('csv', $confirmedVersion))->assertDownload('planilla-ministerio-2026-11.csv');
+        $lines = explode("\r\n", trim($csv->streamedContent()));
+        $this->assertSame($headers, str_getcsv($lines[0], escape: ''));
+        $this->assertSame('0123456-1A', str_getcsv($lines[1], escape: '')[2]);
+        $excel = $this->get($download('xlsx', $confirmedVersion))->assertDownload('planilla-ministerio-2026-11.xlsx');
+        $path = $excel->baseResponse->getFile()->getPathname();
+        $reader->open($path);
+        $sheets = 0;
+        foreach ($reader->getSheetIterator() as $sheet) {
+            $sheets++;
+            $rows = iterator_to_array($sheet->getRowIterator(), false);
+            $this->assertSame($headers, $rows[0]->toArray());
+            $this->assertSame('0123456-1A', $rows[1]->toArray()[2]);
+        }
+        $reader->close();
+        unlink($path);
+        $this->assertSame(1, $sheets);
+        $this->assertSame($snapshot, $payroll->preview($company, $month));
+
+        $payroll->reopen($company, $month, $admin->id, 'Actualizar cierre');
+        $this->get($url)->assertNotFound();
+        $payroll->close($company, $month, $admin->id, $payroll->fingerprint($payroll->preview($company, $month)));
+        $this->get($url)->assertOk()->assertSee('Descargar borrador Excel');
+        $this->get($download('csv', $confirmedVersion))->assertConflict();
     }
 
     private function opening(User $admin): array

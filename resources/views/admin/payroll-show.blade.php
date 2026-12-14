@@ -18,6 +18,11 @@
                 @if ($slipRows)
                     <x-workforce.payroll-slips :run="$run" :rows="$slipRows" :filters="$filterQuery" />
                 @endif
+                @if ($record->period_status === 'CLOSED' && $record->status === 'CLOSED' && config('workforce.company_code') === \App\Services\MinistryPayrollReport::COMPANY)
+                    <x-filament::button tag="a" color="gray" :href="route('admin.payroll.ministry.show', sprintf('%04d-%02d', $record->year, $record->month))" icon="heroicon-o-document-text">
+                        Generar informe: Ministerio de Trabajo — Planilla mensual
+                    </x-filament::button>
+                @endif
                 <x-filament::button tag="a" color="gray" :href="route('admin.payroll.report', $run)">
                     Descargar original
                 </x-filament::button>

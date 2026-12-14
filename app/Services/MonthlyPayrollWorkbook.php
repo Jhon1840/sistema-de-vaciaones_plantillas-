@@ -96,6 +96,7 @@ final class MonthlyPayrollWorkbook
                     }
                     $seen[$identity] = $number;
                     $historical = [];
+                    $originalAmounts = [];
                     foreach (self::AMOUNTS as $column => $field) {
                         $index = $column + $offset;
                         $cell = $row->getCellAtIndex($index + (int) ($hasAbsenceDiscount && $index >= self::ABSENCE_DISCOUNT_COLUMN));
@@ -112,6 +113,9 @@ final class MonthlyPayrollWorkbook
                         } else {
                             $this->fail("Fila {$number}: hay un importe inválido en la planilla.");
                         }
+                        $originalAmounts[$field] = is_float($amount)
+                            ? json_encode($amount, JSON_THROW_ON_ERROR)
+                            : ($historical[$field] === null ? null : trim((string) $amount));
                     }
                     $advanceFlag = $hasAdvanceFlag ? $this->text($cells[2] ?? null) : '';
                     $nationality = $hasNationality ? $this->text($cells[8 + $offset] ?? null) : '';
@@ -125,6 +129,7 @@ final class MonthlyPayrollWorkbook
                         'hire_date' => $hireDate, 'historical' => $historical,
                         'nationality' => $nationality === '' ? null : $nationality, 'date_of_birth' => $birthDate,
                         ...($code === null ? [] : ['employee_code' => $code]),
+                        'original_amounts' => $originalAmounts,
                         ...($hasAdvanceFlag ? ['advance_flag' => $advanceFlag === '' ? null : $advanceFlag] : []),
                         ...($hasAdvanceFlag ? ['cells' => $this->openingCells($row, $options->SHOULD_USE_1904_DATES, $hasAbsenceDiscount)] : []),
                     ];

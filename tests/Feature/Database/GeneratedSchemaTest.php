@@ -16,13 +16,13 @@ class GeneratedSchemaTest extends TestCase
         $tables = DB::select('SELECT tablename FROM pg_tables WHERE schemaname = current_schema()');
         $names = array_column(array_map(static fn ($row) => (array) $row, $tables), 'tablename');
 
-        foreach (['companies', 'branches', 'employees', 'employee_profiles', 'roles', 'payroll_items', 'audit_logs', 'leave_calendar_coverage', 'employee_payroll_profiles', 'monthly_payroll_inputs'] as $name) {
+        foreach (['companies', 'branches', 'employees', 'employee_profiles', 'roles', 'payroll_items', 'audit_logs', 'leave_calendar_coverage', 'employee_payroll_profiles', 'monthly_payroll_inputs', 'employee_pension_regimes'] as $name) {
             $this->assertContains($name, $names);
         }
 
         $foreignKeys = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
         // Includes constraints added by employee, leave, attendance, and payroll migrations.
-        $this->assertSame(163 + $this->openingRosterKeys(), (int) $foreignKeys[0]->count);
+        $this->assertSame(170 + $this->openingRosterKeys(), (int) $foreignKeys[0]->count);
         $this->assertContains('import_batches_payroll_period_id_foreign', array_column(Schema::getForeignKeys('import_batches'), 'name'));
     }
 
@@ -33,11 +33,11 @@ class GeneratedSchemaTest extends TestCase
         $migration->down();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
         // Foreign keys from other migrations remain installed.
-        $this->assertSame(27 + $this->openingRosterKeys(), (int) $count[0]->count);
+        $this->assertSame(34 + $this->openingRosterKeys(), (int) $count[0]->count);
 
         $migration->up();
         $count = DB::select("SELECT count(*) AS count FROM pg_constraint WHERE contype = 'f' AND connamespace = current_schema()::regnamespace");
-        $this->assertSame(163 + $this->openingRosterKeys(), (int) $count[0]->count);
+        $this->assertSame(170 + $this->openingRosterKeys(), (int) $count[0]->count);
     }
 
     private function openingRosterKeys(): int

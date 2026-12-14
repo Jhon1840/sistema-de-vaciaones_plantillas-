@@ -94,21 +94,61 @@ final class MonthlyPayrollController extends Controller
     {
         abort_unless(Gate::any(['payroll.edit', 'payroll.report', 'payroll.close']), 403);
         $month = $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? null;
-        $formulas = $calculation->specialAfpFormulas();
-        $employees = DB::table('employees as e')->join('companies as c', 'c.id', '=', 'e.company_id')
+        $period = CarbonImmutable::parse(($month ?? now(\App\Services\MonthlyPayrollPeriod::ZONE)->format('Y-m')).'-01');
+        $pensions = app(\App\Services\PensionRegime::class);
+        $employees = DB::table('employees as e')
             ->leftJoin('employee_profiles as p', 'p.employee_id', '=', 'e.id')
-            ->where('e.company_id', $company->id())->where('c.code', PayrollCalculation::SPECIAL_AFP_COMPANY)
-            ->whereIn('e.employee_code', array_map('strval', array_keys($formulas)))
-            ->select('e.employee_code')
+            ->leftJoin('branches as branch', 'branch.id', '=', 'p.branch_id')
+            ->where('e.company_id', $company->id())
+            ->whereNotNull('e.employee_code')
+            ->select('e.id', 'e.employee_code', 'e.date_of_birth', 'branch.name as branch')
             ->selectRaw("coalesce(p.full_name, concat_ws(' ', e.first_surname, e.second_surname, e.first_name, e.middle_name)) as name")
             ->orderBy('name')->orderBy('e.employee_code')->get();
+        $regimes = $pensions->forMonth($employees->pluck('id')->all(), $period);
+        $history = DB::table('employee_pension_regimes')->whereIn('employee_id', $employees->pluck('id'))
+            ->orderByDesc('effective_month')->get()->groupBy('employee_id');
+        foreach ($employees as $employee) {
+            $employee->pension = $pensions->resolve($regimes->get($employee->id), $employee->date_of_birth, $period);
+            $employee->formula = $calculation->afpFormula($employee->pension['rate']);
+            $employee->evidence = $regimes->get($employee->id)?->evidence;
+            $employee->regimeHistory = $history->get($employee->id, collect());
+            $employee->age = $employee->date_of_birth === null ? null
+                : (int) CarbonImmutable::parse($employee->date_of_birth)->diffInYears($period->endOfMonth());
+        }
 
         return response()->view('admin.payroll-afp-formulas', [
             'employees' => $employees,
-            'formulas' => $formulas,
+            'month' => $period->format('Y-m'),
             'defaultFormula' => $calculation->afpFormula(),
             'back' => $month === null ? route('admin.payroll.index') : route('admin.payroll.month.show', $month),
         ], 200, ['Cache-Control' => 'private, no-store']);
+    }
+
+    public function savePensionRegime(Request $request, OperatingCompany $company, int $employee): RedirectResponse
+    {
+        abort_unless(DB::table('employees')->where(['id' => $employee, 'company_id' => $company->id()])->exists(), 404);
+        $data = $request->validate([
+            'month' => ['required', 'date_format:Y-m'],
+            'regime' => ['required', 'in:ordinary,retired_contributes,retired_suspended'],
+            'evidence' => ['nullable', 'required_if:regime,retired_suspended', 'string', 'max:255'],
+        ]);
+        DB::transaction(function () use ($employee, $data, $request): void {
+            DB::table('employees')->where('id', $employee)->lockForUpdate()->first();
+            $key = ['employee_id' => $employee, 'effective_month' => $data['month'].'-01'];
+            $table = DB::table('employee_pension_regimes');
+            $before = (clone $table)->where($key)->first(['retired', 'contributes', 'evidence']);
+            $actor = (int) $request->user()->getAuthIdentifier();
+            $after = [
+                'retired' => $data['regime'] !== 'ordinary', 'contributes' => $data['regime'] !== 'retired_suspended',
+                'evidence' => $data['evidence'] ?? null,
+            ];
+            $table->upsert([$key + $after + ['updated_by' => $actor, 'created_at' => now(), 'updated_at' => now()]],
+                ['employee_id', 'effective_month'], ['retired', 'contributes', 'evidence', 'updated_by', 'updated_at']);
+            app(\App\Services\AdminAudit::class)->record($actor, 'employee', $employee, 'pension_regime_updated',
+                $before === null ? null : $key + (array) $before, $key + $after);
+        });
+
+        return to_route('admin.payroll.afp-formulas', ['month' => $data['month']])->with('status', 'Régimen guardado.');
     }
 
     public function monthHistory(string $month, OperatingCompany $company, MonthlyPayrollPeriod $payroll): Response
@@ -251,7 +291,7 @@ final class MonthlyPayrollController extends Controller
             ->where('source.source_format', 'xlsx')
             ->first([
                 'source.storage_path', 'source.original_filename', 'source.source_sheet',
-                'periods.year', 'periods.month', 'periods.status as period_status', 'runs.run_version',
+                'periods.year', 'periods.month', 'periods.status as period_status', 'runs.run_version', 'runs.status',
             ]);
 
         abort_if($record === null || ! is_string($record->storage_path), 404);

@@ -7,8 +7,6 @@ use Brick\Math\RoundingMode;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use Illuminate\Validation\ValidationException;
-use OpenSpout\Common\Entity\Cell\FormulaCell;
 use OpenSpout\Reader\XLSX\Reader;
 use Throwable;
 
@@ -53,29 +51,37 @@ final class MinistryPayrollReport
 
     private const WHOLE_NUMBERS = ['number', 'paid_days', 'sunday_days', 'sunday_workdays'];
 
-    private const REVIEW = [
-        'document_type', 'birth_date', 'first_surname', 'second_surname', 'names', 'nationality', 'sex',
-        'hire_date', 'termination_date', 'position',
-        'expedition', 'retired', 'contributes', 'disability', 'guardian', 'termination_reason',
-        'health_fund', 'pension_provider', 'cua', 'branch', 'classification', 'contract_modality', 'contract_type',
-        'paid_days', 'paid_hours', 'extra_hours', 'extra_pay', 'night_hours', 'night_pay',
-        'sunday_extra_hours', 'sunday_extra_pay', 'sunday_workdays', 'sunday_work_pay', 'sunday_days', 'sunday_pay',
-        'border_bonus', 'health', 'afp', 'other',
-    ];
-
     private const REQUIRED = [
         'document_type', 'document', 'birth_date', 'names', 'nationality', 'sex', 'hire_date',
         'health_fund', 'pension_provider', 'cua', 'branch', 'position', 'contract_modality', 'contract_type',
         'paid_days', 'paid_hours', 'salary', 'seniority', 'rc_iva', 'health', 'afp',
     ];
 
-    public function __construct(private MonthlyPayrollPeriod $payroll) {}
+    public function __construct(private MonthlyPayrollPeriod $payroll, private PayrollSlip $slips) {}
 
     public function closed(int $company, string $month): array
     {
         abort_unless(DB::table('companies')->where(['id' => $company, 'code' => self::COMPANY])->exists(), 404);
-        $period = $this->payroll->preview($company, $this->payroll->start($month));
-        abort_unless($period['status'] === 'closed' && $period['closed_run_id'] && $period['rows'], 404);
+        $start = $this->payroll->start($month);
+        $period = $this->payroll->preview($company, $start);
+        abort_unless($period['status'] === 'closed', 404);
+
+        if ($period['closed_run_id'] === null) {
+            $run = DB::table('payroll_runs as runs')
+                ->join('payroll_periods as periods', 'periods.id', '=', 'runs.period_id')
+                ->where('periods.company_id', $company)
+                ->where('periods.year', $start->year)
+                ->where('periods.month', $start->month)
+                ->where('runs.status', 'CLOSED')
+                ->whereNotNull('runs.source_import_batch_id')
+                ->orderByDesc('runs.run_version')
+                ->value('runs.id');
+            if ($run !== null) {
+                $period['closed_run_id'] = $run;
+                $period['rows'] = $this->slips->rows((int) $run, originalPrecision: true);
+            }
+        }
+        abort_unless($period['rows'], 404);
 
         return $period;
     }
@@ -84,66 +90,44 @@ final class MinistryPayrollReport
     {
         $period = $this->closed($company, $month);
         $run = (int) $period['closed_run_id'];
-        $validation = DB::table('ministry_payroll_reports as report')
-            ->leftJoin('users as actor', 'actor.id', '=', 'report.validated_by_user_id')
-            ->where('report.run_id', $run)->first(['report.*', 'actor.name as validator_name']);
+        $savedReport = DB::table('ministry_payroll_reports')->where('run_id', $run)->first(['columns', 'rows']);
 
-        if ($validation !== null) {
-            $columns = $this->decode($validation->columns);
-            $rows = $this->decode($validation->rows);
+        if ($savedReport !== null) {
+            $columns = $this->decode($savedReport->columns);
+            $rows = $this->decode($savedReport->rows);
         } else {
             $columns = self::COLUMNS;
-            unset($columns['employer_code']);
+            if ($month !== '2026-10') {
+                unset($columns['employer_code']);
+            }
             $rows = $this->draft($company, $month, $period['rows']);
         }
 
+        $pensions = array_filter(array_column($rows, 'pension'));
+        $summary = $pensions === [] ? null : [
+            'afp' => (string) BigDecimal::sum(...array_map(fn (array $row): string => $row['cells']['afp'] ?? '0', $rows)),
+            'reduced' => count(array_filter($pensions, fn (array $row): bool => BigDecimal::of($row['rate'])->isLessThan('12.71'))),
+            'ans' => count(array_filter($pensions, fn (array $row): bool => BigDecimal::of($row['ans'])->isPositive())),
+            'net_difference' => (string) BigDecimal::sum(...array_map(fn (array $row): string => $row['net_difference'] ?? '0', $pensions)),
+        ];
+
         return [
-            'run' => $run, 'columns' => $columns, 'rows' => $rows, 'validation' => $validation,
+            'columns' => $columns, 'rows' => $rows, 'savedReport' => $savedReport !== null,
+            'pensionSummary' => $summary,
             'revision' => hash('sha256', json_encode([$run, $columns, $rows], JSON_THROW_ON_ERROR)),
         ];
     }
 
-    public function reviewRows(array $report): iterable
+    public function exportRows(array $report): iterable
     {
-        yield ['Cierre', self::COLUMNS['document'], 'Versión', ...array_map(fn ($field) => self::COLUMNS[$field], self::REVIEW)];
-        foreach ($report['rows'] as $row) {
-            yield [$report['run'], $row['cells']['document'], $report['revision'], ...array_map(fn ($field) => $row['cells'][$field], self::REVIEW)];
-        }
-    }
-
-    public function validate(int $company, string $month, int $actor, string $revision, string $template, string $review, array $references): void
-    {
-        $report = $this->report($company, $month);
-        if ($revision !== $report['revision']) {
-            $this->reject('review', 'El informe cambió. Abre la vista y descarga nuevamente la hoja de validación.');
-        }
-        $columns = $this->templateColumns($template);
-        $rows = $this->validatedRows($review, $report);
-
-        DB::transaction(function () use ($company, $month, $actor, $report, $columns, $rows, $references): void {
-            DB::table('payroll_periods')->where([
-                'company_id' => $company, 'year' => (int) substr($month, 0, 4), 'month' => (int) substr($month, 5, 2),
-            ])->lockForUpdate()->first();
-            if ($this->report($company, $month)['revision'] !== $report['revision']) {
-                $this->reject('review', 'El informe cambió durante la validación. Vuelve a cargar la vista.');
-            }
-            DB::table('ministry_payroll_reports')->upsert([[
-                'run_id' => $report['run'], 'validated_by_user_id' => $actor, 'validated_at' => now('UTC'),
-                'columns' => json_encode($columns, JSON_THROW_ON_ERROR),
-                'rows' => json_encode($rows, JSON_THROW_ON_ERROR),
-                'references' => json_encode($references, JSON_THROW_ON_ERROR),
-            ]], ['run_id'], ['validated_by_user_id', 'validated_at', 'columns', 'rows', 'references']);
-        });
-    }
-
-    public function exportRows(array $report, bool $numeric): iterable
-    {
-        yield array_values($report['columns']);
+        $columns = self::COLUMNS;
+        unset($columns['employer_code']);
+        yield array_values($columns);
         foreach ($report['rows'] as $row) {
             $values = [];
-            foreach ($report['columns'] as $field => $label) {
+            foreach (array_keys($columns) as $field) {
                 $value = $row['cells'][$field];
-                if ($numeric && $value !== null && $this->isNumeric($field)) {
+                if ($value !== null && $this->isNumeric($field)) {
                     $value = (float) $value;
                 }
                 $values[] = $value;
@@ -156,7 +140,16 @@ final class MinistryPayrollReport
     {
         $people = DB::table('employees')->where('company_id', $company)->whereIn('id', array_column($snapshots, 'employee_id'))
             ->get()->keyBy('id');
+        $branchCodes = DB::table('branches')->where('company_id', $company)->whereNotNull('ministry_ovt_code')
+            ->pluck('ministry_ovt_code', 'name');
+        $paidHours = DB::table('payroll_periods')->where([
+            'company_id' => $company, 'year' => (int) substr($month, 0, 4), 'month' => (int) substr($month, 5, 2),
+        ])->value('ministry_paid_hours');
         $october = $this->october($month);
+        $period = $this->payroll->start($month);
+        $pensions = app(PensionRegime::class);
+        $regimes = $month === '2026-10' ? $pensions->forMonth(array_column($snapshots, 'employee_id'), $period) : collect();
+        $calculation = app(PayrollCalculation::class);
         $documentCounts = [];
         foreach ($snapshots as $snapshot) {
             $person = $people->get($snapshot['employee_id']);
@@ -172,6 +165,8 @@ final class MinistryPayrollReport
             $base = $this->identityCardBase($source['document'] ?? '', $person);
             $document = $this->document($source['document'] ?? '', $person);
             $metadata = $base !== null && $documentCounts[$base] === 1 ? ($october[$base] ?? []) : [];
+            $regime = $regimes->get($snapshot['employee_id']);
+            $pension = $snapshot['pension'] ?? ($regime === null ? null : $pensions->resolve($regime, $source['birth_date'] ?? null, $period));
             $cells = array_fill_keys(array_keys(self::COLUMNS), null);
             foreach (['birth_date', 'nationality', 'sex', 'hire_date', 'position', 'paid_days', 'salary', 'seniority',
                 'extra_hours', 'extra_pay', 'sunday_days', 'sunday_pay', 'production_bonus', 'other_bonuses', 'rc_iva', 'afp'] as $field) {
@@ -183,6 +178,8 @@ final class MinistryPayrollReport
                 'names' => trim(($person?->first_name ?? '').' '.($person?->middle_name ?? '')) ?: null,
                 'first_surname' => $person?->first_surname, 'second_surname' => $person?->second_surname,
                 'termination_date' => str_contains($source['change'] ?? '', 'R') ? ($source['change_date'] ?? null) : null,
+                'branch' => $branchCodes->get($source['branch'] ?? ''),
+                'paid_hours' => $paidHours ?? ($metadata['paid_hours'] ?? null),
                 'health' => (string) BigDecimal::of($source['gross'] ?? '0')->multipliedBy('0.10'),
                 'other' => (string) BigDecimal::of($source['other'] ?? '0')->plus($source['advance'] ?? '0'),
             ]);
@@ -201,6 +198,33 @@ final class MinistryPayrollReport
                 }
             }
             $pending = ['Aportes y descuentos por conciliar'];
+            $reconciliation = null;
+            if ($pension !== null) {
+                $cells['retired'] = $pension['retired'] ? '1' : '0';
+                $cells['contributes'] = $pension['contributes'] ? '1' : '0';
+                if ($pension['pending']) {
+                    $pending[] = 'Suspensión pendiente de respaldo';
+                }
+                if (is_numeric($source['gross'] ?? null) && is_numeric($cells['afp'])) {
+                    $money = fn (mixed $value): BigDecimal => BigDecimal::of($value ?? '0')->toScale(2, RoundingMode::HalfUp);
+                    $amounts = $calculation->pensionAmounts(BigDecimal::of($source['gross']), $pension['rate']);
+                    $reconciliation = [
+                        'rate' => $pension['rate'],
+                        'ordinary' => $pension['ordinary'] ?? (string) $amounts['ordinary'],
+                        'ans' => $pension['ans'] ?? (string) $amounts['ans'],
+                        'difference' => $month === '2026-10' ? (string) $money($cells['afp'])->minus($amounts['total']) : null,
+                        'net_difference' => isset($source['net'], $source['deductions'])
+                            ? (string) $money($source['gross'])->minus($money($source['deductions']))->minus($money($source['net']))
+                            : null,
+                    ];
+                    if (! $money($reconciliation['difference'])->isZero()) {
+                        $pending[] = 'Diferencia entre AFP registrada y calculada';
+                    }
+                    if (! $money($reconciliation['net_difference'])->isZero()) {
+                        $pending[] = 'Diferencia de redondeo en líquido pagable';
+                    }
+                }
+            }
             foreach (self::REQUIRED as $field) {
                 if ($cells[$field] === null || $cells[$field] === '') {
                     $pending[] = self::COLUMNS[$field];
@@ -215,7 +239,7 @@ final class MinistryPayrollReport
             $rows[] = [
                 'cells' => $cells, 'pending' => $pending, 'advance' => $source['advance'] ?? null,
                 'absence' => $source['absence_discount'] ?? null, 'other_in_payroll' => $source['other'] ?? null,
-                'branch_in_payroll' => $source['branch'] ?? null,
+                'branch_in_payroll' => $source['branch'] ?? null, 'pension' => $reconciliation,
             ];
         }
 
@@ -225,7 +249,7 @@ final class MinistryPayrollReport
     private function october(string $month): array
     {
         $path = resource_path('excel/formatos.xlsx');
-        if ($month !== '2026-11' || ! is_readable($path)) {
+        if (! in_array($month, ['2026-10', '2026-11'], true) || ! is_readable($path)) {
             return [];
         }
         $mapping = [
@@ -233,6 +257,9 @@ final class MinistryPayrollReport
             18 => 'health_fund', 19 => 'pension_provider', 20 => 'cua', 22 => 'classification',
             24 => 'contract_modality', 25 => 'contract_type',
         ];
+        if ($month === '2026-10') {
+            $mapping[27] = 'paid_hours';
+        }
         $reader = new Reader;
         $reader->open($path);
         $matches = [];
@@ -303,160 +330,6 @@ final class MinistryPayrollReport
         return $base;
     }
 
-    private function templateColumns(string $path): array
-    {
-        $header = $this->inputRows($path, 'template', true)[0] ?? [];
-        $known = [];
-        foreach (self::COLUMNS as $field => $label) {
-            $known[$this->headerKey($label)] = $field;
-        }
-        foreach ([
-            'Tipo de documento de identidad' => 'document_type', 'Número de documento de identidad' => 'document',
-            'Lugar de expedición' => 'expedition', 'Sexo' => 'sex', 'Motivo de retiro' => 'termination_reason',
-            'Tipo de contrato' => 'contract_type', 'Monto domingo trabajado' => 'sunday_work_pay',
-            'Monto domingos trabajado' => 'sunday_work_pay', 'Bono de producción' => 'production_bonus',
-            'Subsidio de frontera' => 'border_bonus', 'Aporte a caja de salud' => 'health', 'Aporte a la AFP' => 'afp',
-        ] as $label => $field) {
-            $known[$this->headerKey($label)] = $field;
-        }
-        $columns = [];
-        foreach ($header as $label) {
-            $field = $known[$this->headerKey($label ?? '')] ?? null;
-            if ($field === null || isset($columns[$field]) || preg_match('/^[=+@-]|[\x00-\x1F]/u', $label)) {
-                $this->reject('template', 'La plantilla OVT contiene una columna desconocida, duplicada o vacía.');
-            }
-            $columns[$field] = $label;
-        }
-        $required = self::COLUMNS;
-        unset($required['employer_code']);
-        if (array_diff_key($required, $columns) !== []) {
-            $this->reject('template', 'La plantilla OVT debe contener las 46 columnas mensuales, con o sin Código de Empleador.');
-        }
-
-        return $columns;
-    }
-
-    private function validatedRows(string $path, array $report): array
-    {
-        $input = $this->inputRows($path, 'review');
-        $expected = $this->reviewRows($report)->current();
-        if (array_shift($input) !== $expected || count($input) !== count($report['rows'])) {
-            $this->reject('review', 'Usa la hoja de validación de este informe y conserva sus encabezados y todas sus filas.');
-        }
-        $documents = [];
-        foreach ($report['rows'] as $index => $row) {
-            $document = $row['cells']['document'] ?? '';
-            if ($document === '' || isset($documents[$document])) {
-                $this->reject('review', 'El cierre contiene un documento vacío o duplicado.');
-            }
-            $documents[$document] = $index;
-        }
-        $rows = $report['rows'];
-        foreach ($input as $index => $values) {
-            $line = $index + 2;
-            $document = $values[1] ?? '';
-            if (($values[0] ?? null) !== (string) $report['run'] || ($values[2] ?? null) !== $report['revision']
-                || ! isset($documents[$document]) || count($values) > count($expected)) {
-                $this->reject('review', "La fila {$line} tiene un cierre, documento, versión o cantidad de columnas inválidos.");
-            }
-            $rowIndex = $documents[$document];
-            unset($documents[$document]);
-            $cells = $rows[$rowIndex]['cells'];
-            foreach (self::REVIEW as $offset => $field) {
-                $cells[$field] = $values[$offset + 3] ?? null;
-            }
-            $rows[$rowIndex]['cells'] = $this->validateCells($cells, $line);
-            $rows[$rowIndex]['pending'] = [];
-        }
-
-        return $rows;
-    }
-
-    private function validateCells(array $cells, int $line): array
-    {
-        foreach ($cells as $field => $value) {
-            $label = self::COLUMNS[$field];
-            if ($value === null || $value === '') {
-                if (in_array($field, self::REQUIRED, true) || ($field === 'termination_reason' && $cells['termination_date'])) {
-                    $this->reject('review', "Fila {$line}: completa {$label}.");
-                }
-
-                continue;
-            }
-            if ($this->isNumeric($field)) {
-                $rules = match ($field) {
-                    'number' => ['integer', 'min:1'],
-                    'paid_days' => ['integer', 'between:0,31'],
-                    'sunday_workdays', 'sunday_days' => ['integer', 'between:0,5'],
-                    'paid_hours' => ['numeric', 'decimal:0,2', 'between:0.01,24'],
-                    default => ['numeric', 'decimal:0,2', 'between:0,999999999999.99'],
-                };
-            } else {
-                $rules = match ($field) {
-                    'birth_date', 'hire_date', 'termination_date' => ['date_format:d/m/Y'],
-                    'sex' => ['in:M,F'],
-                    'document_type' => ['in:CI,PASAPORTE'],
-                    'document' => $cells['document_type'] === 'CI'
-                        ? ['regex:/^\d+(?:-[A-Z0-9]{2})?$/D']
-                        : ['regex:/^[A-Z0-9][A-Z0-9-]{0,39}$/iD'],
-                    'cua' => ['regex:/^\d{1,30}$/D'],
-                    'health_fund' => ['integer', 'between:1,9'],
-                    'branch' => ['regex:/^\d+$/D'],
-                    'contract_modality' => ['integer', 'between:1,5'],
-                    'contract_type' => ['integer', 'between:1,2'],
-                    'classification', 'termination_reason' => ['integer', 'between:1,10'],
-                    default => ['string', 'max:255', 'not_regex:/^[=+@\\-]|[\\x00-\\x1F]/u'],
-                };
-            }
-            if (validator(['value' => $value], ['value' => $rules])->fails()) {
-                $this->reject('review', "Fila {$line}: valor inválido en {$label}.");
-            }
-        }
-
-        return $cells;
-    }
-
-    private function inputRows(string $file, string $field, bool $headerOnly = false): array
-    {
-        $reader = new Reader;
-        $rows = [];
-        try {
-            $reader->open($file);
-            foreach ($reader->getSheetIterator() as $sheet) {
-                foreach ($sheet->getRowIterator() as $row) {
-                    $values = [];
-                    foreach ($row->getCells() as $cell) {
-                        if ($cell instanceof FormulaCell) {
-                            $this->reject($field, 'El archivo debe contener valores sin fórmulas.');
-                        }
-                        $values[] = $this->text($cell->getValue());
-                    }
-                    while ($values !== [] && end($values) === null) {
-                        array_pop($values);
-                    }
-                    if ($values !== []) {
-                        $rows[] = $values;
-                    }
-                    if (count($rows) > 10000) {
-                        $this->reject($field, 'El archivo excede el límite de filas.');
-                    }
-                    if ($headerOnly && $rows !== []) {
-                        break;
-                    }
-                }
-                break;
-            }
-        } catch (ValidationException $exception) {
-            throw $exception;
-        } catch (Throwable) {
-            $this->reject($field, 'No se pudo leer el archivo Excel.');
-        } finally {
-            $reader->close();
-        }
-
-        return $rows;
-    }
-
     private function text(mixed $value): ?string
     {
         if ($value instanceof DateTimeInterface) {
@@ -480,10 +353,5 @@ final class MinistryPayrollReport
     private function decode(string $json): array
     {
         return json_decode($json, true, flags: JSON_THROW_ON_ERROR);
-    }
-
-    private function reject(string $field, string $message): never
-    {
-        throw ValidationException::withMessages([$field => $message]);
     }
 }

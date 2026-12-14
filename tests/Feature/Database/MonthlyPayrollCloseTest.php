@@ -39,16 +39,19 @@ class MonthlyPayrollCloseTest extends TestCase
         $url = route('admin.payroll.afp-formulas');
         $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
         $this->actingAs($admin)->get(route('admin.payroll.index'))->assertOk()->assertSee($url);
-        $this->get($url)->assertOk()->assertSee('No hay empleados con fórmulas especiales de AFP.');
+        $this->get($url)->assertOk()->assertSee('12.71 %');
 
         DB::table('employees')->where('id', $employee)->update(['employee_code' => '17']);
         $month = route('admin.payroll.month.show', '2026-12');
         $this->get($month)->assertOk()->assertSee($url.'?month=2026-12');
+        $this->post(route('admin.payroll.afp-formulas.store', $employee), [
+            'month' => '2026-10', 'regime' => 'retired_suspended', 'evidence' => 'Formulario de prueba',
+        ])->assertRedirect($url.'?month=2026-10');
         $this->get($url.'?month=2026-12')->assertOk()->assertSee($month)->assertSee('Demo Ana')
             ->assertSee('Total ganado × 2.71 % + máx(Total ganado − Bs 13.000, 0) × 1.15 %');
         DB::table('companies')->where('id', $company)->update(['code' => 'OTHER']);
         config(['workforce.company_code' => 'OTHER']);
-        $this->get($url)->assertOk()->assertDontSee('Demo Ana');
+        $this->get($url)->assertOk()->assertSee('Demo Ana');
     }
 
     public function test_afp_applies_progressive_tiers_to_current_earnings_and_keeps_retiree_rate(): void
@@ -63,11 +66,10 @@ class MonthlyPayrollCloseTest extends TestCase
             ['009', '15000', '1929.50'],
             ['009', '25000', '3315.50'],
             ['009', '35000', '5275.50'],
-            ['009', '40337.73', '6934.466484'],
-            ['17', '45026.64', '3889.115712'],
-            ['56', '6666', '180.6486'],
+            ['009', '40337.73', '6934.47'],
             ['69', '15000', '1929.50'],
-            ['40', '40337.73', '6934.466484'],
+            ['40', '40337.73', '6934.47'],
+            ['52', '4759.52', '604.93'],
         ];
         foreach ($examples as [$code, $salary, $expected]) {
             DB::table('employees')->where('id', $employee)->update(['employee_code' => $code]);
@@ -78,8 +80,27 @@ class MonthlyPayrollCloseTest extends TestCase
         DB::table('employees')->where('id', $employee)->update(['employee_code' => '69']);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', '10000');
         $this->assertSame('1271.00', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        DB::table('employee_pension_regimes')->insert([
+            'employee_id' => $employee, 'effective_month' => '2026-12-01', 'retired' => true, 'contributes' => false,
+        ]);
+        foreach ([['45026.64', '3889.12'], ['6666', '180.65']] as [$salary, $expected]) {
+            $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', $salary);
+            $this->assertSame($expected, $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        }
         DB::table('companies')->where('id', $company)->update(['code' => 'OTHER']);
-        $this->assertSame('1271.00', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+        $this->assertSame('180.65', $payroll->preview($company, $month)['rows'][0]['cells']['afp']);
+    }
+
+    public function test_pension_rate_accounts_for_age_and_documented_suspension(): void
+    {
+        $regimes = app(\App\Services\PensionRegime::class);
+        $month = \Carbon\CarbonImmutable::parse('2026-12-01');
+        $suspended = (object) ['retired' => true, 'contributes' => false, 'evidence' => 'Formulario de prueba'];
+        $this->assertSame('12.71', $regimes->resolve(null, '1962-01-01', $month)['rate']);
+        $this->assertSame('11.00', $regimes->resolve(null, '1961-12-13', $month)['rate']);
+        $this->assertSame('2.71', $regimes->resolve($suspended, '1962-01-01', $month)['rate']);
+        $this->assertSame('1.00', $regimes->resolve($suspended, '1961-12-13', $month)['rate']);
+        $this->assertFalse($regimes->resolve($suspended, '1962-01-01', $month)['pending']);
     }
 
     public function test_open_payroll_advance_edits_update_the_employee_default_and_history(): void
@@ -754,7 +775,8 @@ class MonthlyPayrollCloseTest extends TestCase
         DB::table('employee_profiles')->updateOrInsert(['employee_id' => $employee], ['reported_salary' => '4653.705']);
         $cells = $payroll->preview($company, $month)['rows'][0]['cells'];
         $this->assertSame('4653.705', $cells['salary']);
-        $this->assertSame('591.4859055', $cells['afp']);
+        $this->assertSame('591.49', $cells['afp']);
+        $this->assertSame('4062.22', $cells['net']);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', '4653.7049');
         $this->assertSame('4653.7049', $payroll->preview($company, $month)['rows'][0]['cells']['salary']);
         $payroll->saveCell($company, $month, $employee, $admin->id, 'salary', null);
@@ -764,10 +786,10 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll->close($company, $month, $admin->id, $payroll->fingerprint($preview));
         $closed = $payroll->preview($company, $month);
         $this->assertEquals($preview['rows'], $closed['rows']);
-        $this->assertDatabaseHas('payroll_runs', ['id' => $closed['closed_run_id'], 'calculation_config_json->formula_version' => 5]);
+        $this->assertDatabaseHas('payroll_runs', ['id' => $closed['closed_run_id'], 'calculation_config_json->formula_version' => 6]);
     }
 
-    public function test_ministry_report_uses_the_closed_snapshot_and_requires_validation_for_ovt(): void
+    public function test_ministry_report_exports_the_closed_snapshot_without_validation(): void
     {
         $this->freezeAt('2026-11-30 12:00:00');
         $admin = $this->administrativeUser();
@@ -776,7 +798,12 @@ class MonthlyPayrollCloseTest extends TestCase
             'identity_document' => '0123456', 'identity_complement' => '1A',
             'date_of_birth' => '1990-07-02', 'nationality' => 'BOLIVIA',
         ]);
-        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'sex' => 'F']);
+        $branch = DB::table('branches')->insertGetId([
+            'company_id' => $company, 'code' => 'CBBA', 'name' => 'Cochabamba', 'ministry_ovt_code' => '3',
+        ]);
+        DB::table('employee_profiles')->insert(['employee_id' => $employee, 'sex' => 'F', 'branch_id' => $branch]);
+        DB::table('payroll_periods')->where(['company_id' => $company, 'year' => 2026, 'month' => 11])
+            ->update(['ministry_paid_hours' => '8.00']);
         $url = route('admin.payroll.ministry.show', '2026-11');
         $this->actingAs(User::factory()->create())->get($url)->assertForbidden();
         $this->actingAs($admin)->get($url)->assertNotFound();
@@ -786,13 +813,18 @@ class MonthlyPayrollCloseTest extends TestCase
         $payroll->close($company, $month, $admin->id, $payroll->fingerprint($payroll->preview($company, $month)));
         $snapshot = $payroll->preview($company, $month);
         $this->get(route('admin.payroll.month.show', '2026-11'))->assertOk()->assertSee($url);
-        $draft = $this->get($url)->assertOk()->assertSee('Descargar borrador Excel')->assertSee('0123456-1A');
+        $page = $this->get($url)->assertOk()->assertSee('Descargar Excel')->assertDontSee('Validar informe')->assertSee('0123456-1A');
         $report = app(MinistryPayrollReport::class)->report($company, '2026-11');
-        $version = $draft->viewData('revision');
+        $this->assertSame('3', $report['rows'][0]['cells']['branch']);
+        $this->assertSame('8.00', $report['rows'][0]['cells']['paid_hours']);
+        $this->assertSame('01/01/2025', $report['rows'][0]['cells']['hire_date']);
+        $this->assertNotContains('Horas pagadas', $report['rows'][0]['pending']);
+        $this->assertNotContains('Sucursal o ubicación adicional', $report['rows'][0]['pending']);
+        $version = $page->viewData('revision');
         $download = fn (string $format, string $revision) => route('admin.payroll.ministry.download', ['2026-11', $format, 'version' => $revision]);
-        $this->get($download('csv', $version))->assertConflict();
+        $this->get($download('csv', $version))->assertNotFound();
 
-        $excel = $this->get($download('xlsx', $version))->assertDownload('planilla-ministerio-2026-11-borrador.xlsx');
+        $excel = $this->get($download('xlsx', $version))->assertDownload('planilla-ministerio-2026-11.xlsx');
         $path = $excel->baseResponse->getFile()->getPathname();
         $reader = new Reader;
         $reader->open($path);
@@ -801,69 +833,30 @@ class MonthlyPayrollCloseTest extends TestCase
             $sheets[$sheet->getName()] = iterator_to_array($sheet->getRowIterator());
         }
         $reader->close();
+        $sheet = 'FORMATO-MINISTERIO DE TRABAJO M';
+        $this->assertSame([$sheet], array_keys($sheets));
+        $rows = array_values($sheets[$sheet]);
+        $this->assertCount(2, $rows);
+        $this->assertCount(46, $rows[0]->toArray());
+        $this->assertSame(array_values($report['columns']), $rows[0]->toArray());
+        $this->assertSame('0123456-1A', $rows[1]->toArray()[2]);
+        $this->assertSame(8, $rows[1]->toArray()[26]);
+        $archive = new \ZipArchive;
+        $this->assertTrue($archive->open($path));
+        $this->assertFalse($archive->locateName('xl/sharedStrings.xml'));
+        $worksheet = $archive->getFromName('xl/worksheets/sheet1.xml');
+        $this->assertStringContainsString('ht="42"', $worksheet);
+        $this->assertStringContainsString('width="11.21875"', $worksheet);
+        $archive->close();
         unlink($path);
-        $this->assertCount(2, $sheets);
-        $this->assertCount(2, $sheets['MINISTERIO DE TRABAJO-MENSUAL']);
-
-        $headers = array_values($report['columns']);
-        $review = iterator_to_array(app(MinistryPayrollReport::class)->reviewRows($report));
-        $reviewFields = array_flip($review[0]);
-        foreach ([
-            'Cargo' => 'Operaria', 'Sucursal o ubicación adicional' => '1', 'Caja de salud' => '1',
-            'AFP a la que aporta' => '1', 'NUA/CUA' => '0011223', 'Modalidad de contrato' => '1',
-            'Tipo contrato' => '1', 'Horas pagadas' => '8',
-        ] as $label => $value) {
-            $review[1][$reviewFields[$label]] = $value;
-        }
-        $file = function (string $name, array $rows): UploadedFile {
-            $path = tempnam(sys_get_temp_dir(), 'ministry-');
-            try {
-                $writer = new Writer;
-                $writer->openToFile($path);
-                foreach ($rows as $row) {
-                    $writer->addRow(Row::fromValues($row));
-                }
-                $writer->close();
-
-                return UploadedFile::fake()->createWithContent($name, file_get_contents($path));
-            } finally {
-                unlink($path);
-            }
-        };
-        $upload = fn (array $rows) => [
-            'version' => $version, 'template' => $file('ovt.xlsx', [$headers]), 'review' => $file('validacion.xlsx', $rows),
-            'hours_reference' => 'Registro de noviembre', 'contributions_reference' => 'Caja y Gestora noviembre',
-            'discounts_reference' => 'Conciliación de noviembre', 'confirmed' => '1',
-        ];
-        $this->from($url)->post($url, $upload([$review[0], $review[1], $review[1]]))->assertSessionHasErrors('review');
         $this->assertDatabaseCount('ministry_payroll_reports', 0);
-        $this->from($url)->post($url, $upload($review))->assertSessionHasNoErrors()->assertRedirect($url);
-        $confirmed = $this->get($url)->assertOk()->assertSee('Exportar Excel')->assertSee('Descargar CSV para OVT');
-        $confirmedVersion = $confirmed->viewData('revision');
-        $csv = $this->get($download('csv', $confirmedVersion))->assertDownload('planilla-ministerio-2026-11.csv');
-        $lines = explode("\r\n", trim($csv->streamedContent()));
-        $this->assertSame($headers, str_getcsv($lines[0], escape: ''));
-        $this->assertSame('0123456-1A', str_getcsv($lines[1], escape: '')[2]);
-        $excel = $this->get($download('xlsx', $confirmedVersion))->assertDownload('planilla-ministerio-2026-11.xlsx');
-        $path = $excel->baseResponse->getFile()->getPathname();
-        $reader->open($path);
-        $sheets = 0;
-        foreach ($reader->getSheetIterator() as $sheet) {
-            $sheets++;
-            $rows = iterator_to_array($sheet->getRowIterator(), false);
-            $this->assertSame($headers, $rows[0]->toArray());
-            $this->assertSame('0123456-1A', $rows[1]->toArray()[2]);
-        }
-        $reader->close();
-        unlink($path);
-        $this->assertSame(1, $sheets);
         $this->assertSame($snapshot, $payroll->preview($company, $month));
 
         $payroll->reopen($company, $month, $admin->id, 'Actualizar cierre');
         $this->get($url)->assertNotFound();
         $payroll->close($company, $month, $admin->id, $payroll->fingerprint($payroll->preview($company, $month)));
-        $this->get($url)->assertOk()->assertSee('Descargar borrador Excel');
-        $this->get($download('csv', $confirmedVersion))->assertConflict();
+        $this->get($url)->assertOk()->assertSee('Descargar Excel')->assertDontSee('Validar informe');
+        $this->get($download('xlsx', $version))->assertConflict();
     }
 
     private function opening(User $admin): array

@@ -22,16 +22,19 @@ final class PayrollSlip
     }
 
     /** @return list<array{employee_id: int, cells: array<string, mixed>}> */
-    public function rows(int $run): array
+    public function rows(int $run, bool $originalPrecision = false): array
     {
         return DB::table('payroll_items as items')
             ->leftJoin('import_rows as source', 'source.id', '=', 'items.source_import_row_id')
             ->where('items.run_id', $run)->orderBy('items.id')
             ->get(['items.employee_id', 'items.snapshot_json', 'items.historical_snapshot_json', 'source.row_data_json'])
-            ->map(function (stdClass $item): array {
+            ->map(function (stdClass $item) use ($originalPrecision): array {
                 $snapshot = json_decode($item->snapshot_json ?? '{}', true, flags: JSON_THROW_ON_ERROR);
                 $source = json_decode($item->row_data_json ?? '{}', true, flags: JSON_THROW_ON_ERROR);
                 $historical = json_decode($item->historical_snapshot_json ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+                if ($originalPrecision) {
+                    $historical = array_replace($historical, $source['original_amounts'] ?? []);
+                }
                 $cells = $snapshot['cells'] ?? array_replace([
                     'number' => $source['row_number'] ?? null,
                     'code' => $source['employee_code'] ?? null,

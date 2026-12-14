@@ -42,6 +42,8 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::post('leave/{id}/cancel', [LeaveRequestController::class, 'cancel'])->whereNumber('id')->can('leave.decide')->name('leave.cancel');
     Route::get('payroll', [MonthlyPayrollController::class, 'index'])->can('payroll.view')->name('payroll.index');
     Route::get('payroll/afp-formulas', [MonthlyPayrollController::class, 'afpFormulas'])->can('payroll.view')->name('payroll.afp-formulas');
+    Route::post('payroll/afp-formulas/{employee}', [MonthlyPayrollController::class, 'savePensionRegime'])
+        ->whereNumber('employee')->can('payroll.view')->can('payroll.edit')->name('payroll.afp-formulas.store');
     Route::post('payroll', [MonthlyPayrollController::class, 'store'])->can('payroll.import')->name('payroll.store');
     Route::get('payroll/month/{month}', [MonthlyPayrollController::class, 'month'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.show');
@@ -50,9 +52,8 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
     Route::prefix('payroll/month/{month}/ministry')->where(['month' => '[0-9]{4}-(0[1-9]|1[0-2])'])
         ->can('payroll.view')->can('payroll.report')->name('payroll.ministry.')->group(function () {
             Route::get('/', [MinistryPayrollReportController::class, 'show'])->name('show');
-            Route::post('/', [MinistryPayrollReportController::class, 'store'])->can('payroll.edit')->name('store');
             Route::get('{format}', [MinistryPayrollReportController::class, 'download'])
-                ->whereIn('format', ['xlsx', 'csv', 'revision'])->name('download');
+                ->whereIn('format', ['xlsx'])->name('download');
         });
     Route::get('payroll/month/{month}/history', [MonthlyPayrollController::class, 'monthHistory'])
         ->where('month', '[0-9]{4}-(0[1-9]|1[0-2])')->can('payroll.view')->name('payroll.month.history');

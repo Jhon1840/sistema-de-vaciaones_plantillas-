@@ -470,7 +470,7 @@ final class MonthlyPayrollPeriod
             $run = DB::table('payroll_runs')->insertGetId([
                 'period_id' => $period->id, 'run_version' => $version, 'status' => 'CLOSED',
                 'calculation_config_json' => json_encode([
-                    'origin' => 'live', 'formula_version' => $this->approvedPrecision($companyId, $start) ? 5 : 4, 'base_days' => PayrollCalculation::BASE_DAYS,
+                    'origin' => 'live', 'formula_version' => 6, 'base_days' => PayrollCalculation::BASE_DAYS,
                     'opening_batch_id' => $this->upload->openingBatch($companyId),
                     'attendance' => array_intersect_key($data, array_flip(['through', 'review', 'missing_attendance'])),
                 ], JSON_THROW_ON_ERROR),
@@ -626,6 +626,8 @@ final class MonthlyPayrollPeriod
             : [];
         $data = $this->emptyCalculation();
         $workdays = $this->attendanceCalendar->workdays($companyId, $start, $employees);
+        $pensions = app(PensionRegime::class);
+        $regimes = $pensions->forMonth($employees->pluck('id')->all(), $start);
         foreach ($employees as $employee) {
             if ($employee->through_date !== null) {
                 $data['through'] = min($data['through'] ?? $employee->through_date, $employee->through_date);
@@ -633,7 +635,8 @@ final class MonthlyPayrollPeriod
             $data['review'] += (int) $employee->review;
             $data['missing_attendance'] += (int) ($employee->absences === null);
             $advanceFlag = $employee->employee_advance_flag ?? $employee->advance_flag ?? $flags[$employee->opening_row_number] ?? null;
-            $row = $this->row($employee, $start, count($data['rows']) + 1, $advanceFlag, $workdays[$employee->id]);
+            $pension = $pensions->resolve($regimes->get($employee->id), $employee->date_of_birth, $start);
+            $row = $this->row($employee, $start, count($data['rows']) + 1, $advanceFlag, $workdays[$employee->id], $pension);
             $data['pending'] += (int) ($row['issues'] !== []);
             $data['rows'][] = $row;
         }
@@ -642,7 +645,7 @@ final class MonthlyPayrollPeriod
     }
 
     /** @return array<string, mixed> */
-    private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag, int $monthWorkdays): array
+    private function row(stdClass $employee, CarbonImmutable $start, int $number, ?string $advanceFlag, int $monthWorkdays, array $pension): array
     {
         $opening = json_decode($employee->opening_snapshot ?? '{}', true, flags: JSON_THROW_ON_ERROR);
         $storedInputs = json_decode($employee->inputs ?? '{}', true, flags: JSON_THROW_ON_ERROR);
@@ -684,11 +687,12 @@ final class MonthlyPayrollPeriod
             $issues[] = 'Falta la fecha de ingreso';
         }
         $amounts = $this->calculation->calculate($salary, $days, $effectiveInputs + ['advance' => $advance],
-            $seniorityPercent ?? '0', $employee->company_code === PayrollCalculation::SPECIAL_AFP_COMPANY ? $employee->employee_code : null,
+            $seniorityPercent ?? '0', $pension['rate'],
             (int) $employee->absences, (int) $employee->late, $monthWorkdays, $approvedPrecision);
 
         return [
             'employee_id' => (int) $employee->id, 'inputs' => $inputs,
+            'pension' => $pension + ['ordinary' => $amounts['pension_ordinary'], 'ans' => $amounts['pension_ans']],
             'commission_amount' => $employee->commission_amount,
             'issues' => $issues, 'default_days' => $defaultDays, 'absence_days' => (int) $employee->absences,
             'late_days' => (int) $employee->late, 'late_discount_days' => $amounts['late_discount_days'],

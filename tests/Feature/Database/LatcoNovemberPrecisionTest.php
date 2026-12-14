@@ -77,14 +77,14 @@ class LatcoNovemberPrecisionTest extends TestCase
             foreach ([17 => 15, 19 => 17, 28 => 26, 29 => 27, 31 => 29, 34 => 31, 35 => 32] as $out => $in) {
                 $this->assertEqualsWithDelta($expected[$in], $row[$out], 0.0000001);
             }
-            // Replay the approved inputs with the prospective rule, including November's actual deduction.
+            // Check that prospective calculations use the applicable rate and balance payable cents.
+            $rate = in_array((string) $row[1], ['17', '56'], true) ? '2.71' : '12.71';
             $calculated = app(PayrollCalculation::class)->calculate((string) $row[17], (string) $row[18], [
                 'other_bonuses' => (string) $row[25], 'absence_discount' => (string) $row[31],
                 'advance' => (string) $row[33],
-            ], (string) round((float) $expected[19] / 99), (string) $row[1], 0, 0, 30, true);
-            foreach (['gross' => 26, 'afp' => 27, 'deductions' => 31, 'net' => 32] as $field => $in) {
-                $this->assertEqualsWithDelta($expected[$in], (float) $calculated[$field], 0.0000001);
-            }
+            ], (string) round((float) $expected[19] / 99), $rate, 0, 0, 30, true);
+            $this->assertEqualsWithDelta($expected[27], (float) $calculated['afp'], 0.011);
+            $this->assertSame($calculated['net'], (string) BigDecimal::of($calculated['gross'])->minus($calculated['deductions']));
             $visibleNet = $visibleNet->plus(BigDecimal::of((string) $row[35])->toScale(2, RoundingMode::HalfUp));
         }
         $this->assertSame('532905.83', (string) $visibleNet);

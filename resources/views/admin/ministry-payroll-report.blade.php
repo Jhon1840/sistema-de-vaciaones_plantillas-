@@ -32,36 +32,14 @@
                         @foreach ($columns as $key => $label)
                             <th scope="col" @class(['workforce-payroll-row-number' => $loop->first])>{{ $label }}</th>
                         @endforeach
-                        @unless ($savedReport)
-                            <th scope="col">Pendientes</th>
-                            <th scope="col">Sucursal en nómina</th>
-                            <th scope="col">Anticipo en nómina</th>
-                            <th scope="col">Faltas en nómina</th>
-                            <th scope="col">Otros descuentos en nómina</th>
-                            <th scope="col">Tasa AFP</th>
-                            <th scope="col">Aporte Nacional Solidario</th>
-                            <th scope="col">Diferencia AFP</th>
-                            <th scope="col">Diferencia líquido</th>
-                        @endunless
                     </tr>
                 </thead>
                 <tbody>
                     @foreach ($rows as $row)
                         <tr>
                             @foreach ($columns as $key => $label)
-                                <td @class(['workforce-payroll-row-number' => $loop->first])>{{ $row['cells'][$key] }}</td>
+                                <td @class(['workforce-payroll-row-number' => $loop->first])>{{ $row['cells'][$key] ?? '' }}</td>
                             @endforeach
-                            @unless ($savedReport)
-                                <td>{{ implode(' · ', $row['pending']) }}</td>
-                                <td>{{ $row['branch_in_payroll'] }}</td>
-                                <td>{{ $row['advance'] }}</td>
-                                <td>{{ $row['absence'] }}</td>
-                                <td>{{ $row['other_in_payroll'] }}</td>
-                                <td>{{ $row['pension']['rate'] ?? '' }}</td>
-                                <td>{{ $row['pension']['ans'] ?? '' }}</td>
-                                <td>{{ $row['pension']['difference'] ?? '' }}</td>
-                                <td>{{ $row['pension']['net_difference'] ?? '' }}</td>
-                            @endunless
                         </tr>
                     @endforeach
                 </tbody>

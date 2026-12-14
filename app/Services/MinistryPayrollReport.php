@@ -90,18 +90,13 @@ final class MinistryPayrollReport
     {
         $period = $this->closed($company, $month);
         $run = (int) $period['closed_run_id'];
-        $savedReport = DB::table('ministry_payroll_reports')->where('run_id', $run)->first(['columns', 'rows']);
+        $savedReport = DB::table('ministry_payroll_reports')->where('run_id', $run)->first(['rows']);
 
-        if ($savedReport !== null) {
-            $columns = $this->decode($savedReport->columns);
-            $rows = $this->decode($savedReport->rows);
-        } else {
-            $columns = self::COLUMNS;
-            if ($month !== '2026-10') {
-                unset($columns['employer_code']);
-            }
-            $rows = $this->draft($company, $month, $period['rows']);
-        }
+        $columns = self::COLUMNS;
+        unset($columns['employer_code']);
+        $rows = $savedReport !== null
+            ? $this->decode($savedReport->rows)
+            : $this->draft($company, $month, $period['rows']);
 
         $pensions = array_filter(array_column($rows, 'pension'));
         $summary = $pensions === [] ? null : [
@@ -112,7 +107,7 @@ final class MinistryPayrollReport
         ];
 
         return [
-            'columns' => $columns, 'rows' => $rows, 'savedReport' => $savedReport !== null,
+            'columns' => $columns, 'rows' => $rows,
             'pensionSummary' => $summary,
             'revision' => hash('sha256', json_encode([$run, $columns, $rows], JSON_THROW_ON_ERROR)),
         ];
@@ -120,13 +115,12 @@ final class MinistryPayrollReport
 
     public function exportRows(array $report): iterable
     {
-        $columns = self::COLUMNS;
-        unset($columns['employer_code']);
+        $columns = $report['columns'];
         yield array_values($columns);
         foreach ($report['rows'] as $row) {
             $values = [];
             foreach (array_keys($columns) as $field) {
-                $value = $row['cells'][$field];
+                $value = $row['cells'][$field] ?? null;
                 if ($value !== null && $this->isNumeric($field)) {
                     $value = (float) $value;
                 }

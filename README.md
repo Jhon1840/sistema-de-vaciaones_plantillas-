@@ -72,6 +72,14 @@ podman compose exec app php artisan leave:calendar-import /tmp/leave-calendar.xl
 
 En `/admin/leave`, Quien tiene el permiso de registrar licencias puede crear solicitudes que quedan aprobadas de inmediato con su cuenta como autorizador. Las vacaciones se descuentan al registrar la solicitud. La misma cuenta puede cancelarla desde el detalle si tiene el permiso de resolver y cancelar licencias y, si hubo un descuento de vacaciones, los días vuelven al saldo del empleado. Las solicitudes pendientes del flujo anterior aún se pueden resolver desde el detalle.
 
+## Vacaciones por aniversario
+
+La acreditación toma la fecha de ingreso y otorga 15 días hábiles al cumplir de 1 a 4 años, 20 al cumplir de 5 a 9 y 30 a partir de los 10 años cumplidos. Para un ingreso el 29 de febrero, el aniversario cae el 28 de febrero en años no bisiestos. La escala de referencia es el artículo 44 de la Ley General del Trabajo, modificado por el Decreto Supremo 17288.
+
+El proceso acredita aniversarios a partir del 1 de noviembre de 2026. Si el empleado tiene saldo de apertura, solo acredita aniversarios posteriores a la fecha de ese saldo. El movimiento aparece en el historial de vacaciones.
+
+Ejecuta `php artisan vacations:grant-anniversaries --dry-run` para ver los créditos pendientes. `php artisan vacations:grant-anniversaries` los aplica y se puede volver a ejecutar. En producción, el programador de Laravel debe ejecutar `php artisan schedule:run` cada minuto. La acreditación está programada a las 00:15, hora de Bolivia.
+
 ## Asistencia mensual
 
 En `/admin/attendance` carga el Excel de marcaciones de un mes completo o indica una fecha de corte. El archivo debe incluir `ID_codEMP` (código de empleado), `Sucursal`, `Marcaciones` y `NvoEstado`. La vinculación con la ficha del empleado usa únicamente `ID_codEMP`. La columna `CI` puede quedar vacía u omitirse. Si el archivo incluye `Tipo`, se usa como clasificación corregida de la marca. Volver a cargar un mes recalcula las jornadas y conserva las correcciones manuales.

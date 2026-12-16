@@ -50,7 +50,7 @@
                         <thead><tr><th>Fecha</th><th>Tipo</th><th>Días</th><th>Motivo</th></tr></thead>
                         <tbody>
                             @forelse ($vacation['movements'] as $movement)
-                                <tr><td>{{ $movement->entry_date }}</td><td>{{ $movement->entry_type }}</td><td>{{ $movement->delta_days }}</td><td>{{ $movement->note ?? '—' }}</td></tr>
+                                <tr><td>{{ $movement->entry_date }}</td><td>{{ $movement->entry_type === 'ANNIVERSARY_GRANT' ? 'Vacaciones ganadas por aniversario' : $movement->entry_type }}</td><td>{{ $movement->delta_days }}</td><td>{{ $movement->note ?? '—' }}</td></tr>
                             @empty
                                 <tr><td colspan="4">Sin movimientos de vacaciones.</td></tr>
                             @endforelse

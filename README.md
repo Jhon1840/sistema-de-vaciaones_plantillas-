@@ -47,9 +47,15 @@ Sistema en Laravel 13 y Filament 4 con PostgreSQL 18. El DBML de origen y sus mi
 
 El servicio `scheduler` de Compose ejecuta `php artisan vacations:accrue` cada hora. Para incorporar el cambio a una instalación existente, ejecuta `podman compose up -d --build app scheduler` después de revisar los saldos iniciales. Fuera de Compose, mantén activo el programador de Laravel.
 
-El proceso acredita a empleados activos sin archivar 15 días por cada aniversario del 1 al 5, 20 del 6 al 10 y 30 desde el 11. Usa la fecha de antigüedad o, si falta, la de ingreso. Para el 29 de febrero usa el 28 en años no bisiestos.
+En la empresa operativa y en LATCO, el proceso acredita a empleados activos sin archivar 15 días por cada aniversario del 1 al 5, 20 del 6 al 10 y 30 desde el 11. Usa la fecha de antigüedad o, si falta, la de ingreso. Para el 29 de febrero usa el 28 en años no bisiestos.
 
 Se recuperan los aniversarios pendientes posteriores al último saldo inicial (`OPENING_BALANCE`) o a la última acreditación, lo que sea más reciente. Sin ambos registros se calcula desde el primer aniversario. Los ajustes manuales y descuentos se conservan.
+
+### Comando general y otras empresas
+
+Usa `php artisan vacations:grant-anniversaries --dry-run` para consultar los créditos pendientes de todas las empresas activas. Sin `--dry-run` se aplican los créditos. Para la empresa operativa y LATCO se usa el mismo cálculo de `vacations:accrue`.
+
+A las 00:15 de Bolivia se ejecuta `vacations:grant-anniversaries --other-companies`, que excluye la empresa operativa porque ya se procesa cada hora. Para empresas distintas de la operativa y LATCO se usa la fecha de ingreso y se acreditan aniversarios desde el 1 de noviembre de 2026, posteriores al saldo inicial. Los tramos son 15 días de 1 a 4 años, 20 de 5 a 9 y 30 desde los 10.
 
 ### Corrección de acreditaciones anteriores de LATCO
 

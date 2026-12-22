@@ -12,6 +12,23 @@ class VacationAccrualTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_both_commands_share_the_corrected_policy_without_duplicate_credits(): void
+    {
+        $this->employee();
+        $this->travelTo(CarbonImmutable::parse('2026-12-01', 'America/La_Paz'));
+        $this->artisan('vacations:grant-anniversaries --other-companies')->assertSuccessful();
+        $this->artisan('vacations:grant-anniversaries --dry-run')
+            ->expectsOutput('A1 | 2026-12-01 | 5 años | 15 días')->assertSuccessful();
+        $this->assertDatabaseCount('vacation_grants', 0);
+        $this->assertDatabaseCount('vacation_ledger', 0);
+        $this->artisan('vacations:grant-anniversaries')->assertSuccessful();
+        $this->accrue('2026-12-01', 0);
+        $this->accrue('2027-12-01', 1);
+        $this->artisan('vacations:grant-anniversaries')->assertSuccessful();
+        $this->assertDatabaseCount('vacation_grants', 6);
+        $this->assertEquals(95, DB::table('vacation_ledger')->sum('delta_days'));
+    }
+
     public function test_increases_start_on_the_sixth_and_eleventh_anniversaries(): void
     {
         $employee = $this->employee();

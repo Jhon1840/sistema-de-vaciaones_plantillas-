@@ -15,3 +15,6 @@ Schedule::command('vacations:accrue')->hourly();
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Schedule::command('vacations:grant-anniversaries --other-companies')
+    ->dailyAt('00:15')->timezone('America/La_Paz');

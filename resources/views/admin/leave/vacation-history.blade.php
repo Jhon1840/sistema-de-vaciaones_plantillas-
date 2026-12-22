@@ -49,6 +49,7 @@
                             <td>{{ $movement->entry_date }}</td><td>{{ $movement->employee_name }}</td><td>{{ $movement->branch_name ?? 'Sin sucursal' }}</td>
                             <td>{{ match (strtolower($movement->entry_type)) {
                                 'opening_balance' => 'Saldo inicial',
+                                'anniversary_grant', 'vacacion anual' => 'Vacaciones ganadas por aniversario',
                                 'manual_adjustment', 'adjustment' => 'Ajuste',
                                 'leave_approved' => 'Vacaciones aprobadas',
                                 'leave_cancelled' => 'Devolución por cancelación',

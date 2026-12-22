@@ -9,6 +9,7 @@ use App\Services\GeneratedPayrollWorkbook;
 use App\Services\MonthlyPayrollPeriod;
 use App\Services\MonthlyPayrollUpload;
 use App\Services\OperatingCompany;
+use App\Services\VacationMovements;
 use DateTimeImmutable;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
@@ -85,10 +86,10 @@ final class EmployeeController extends Controller
         }
         $vacation = null;
         if ($viewVacation) {
-            $ledger = DB::table('vacation_ledger')->where('employee_id', $employee);
+            $ledger = VacationMovements::query()->where('l.employee_id', $employee);
             $vacation = [
                 'balance' => $this->balance($employee),
-                'movements' => $ledger->orderByDesc('id')->paginate(15, ['id', 'entry_date', 'entry_type', 'delta_days', 'note'], 'vacations')->withQueryString(),
+                'movements' => $ledger->orderByDesc('l.id')->paginate(15, pageName: 'vacations')->withQueryString(),
             ];
         }
 

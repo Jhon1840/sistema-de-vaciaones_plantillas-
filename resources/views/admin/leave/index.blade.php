@@ -1,5 +1,6 @@
 <x-workforce.page title="Solicitudes de licencia">
     <x-slot name="actions">
+        <x-filament::button tag="a" color="gray" icon="heroicon-o-table-cells" :href="route('admin.leave.vacation-report')">Reporte de vacaciones</x-filament::button>
         <x-filament::button tag="a" color="gray" icon="heroicon-o-calendar-days" :href="route('admin.leave.calendar')">Calendario</x-filament::button>
         <x-filament::button tag="a" color="gray" :href="route('admin.leave.vacation-history')">Historial de vacaciones</x-filament::button>
         @if ($canCreate)

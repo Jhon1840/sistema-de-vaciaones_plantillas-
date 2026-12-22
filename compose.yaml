@@ -8,14 +8,14 @@ services:
         condition: service_healthy
     env_file:
       - .env
-    environment:
+    environment: &app-environment
       APP_ENV: local
       APP_DEBUG: "true"
       APP_URL: http://localhost:${APP_PORT:-8000}
       DB_CONNECTION: pgsql
       DB_HOST: db
       DB_PORT: 5432
-      DB_DATABASE: repsol
+      DB_DATABASE: ${LATCO_LOCAL_DB:-repsol}
       DB_USERNAME: repsol
       DB_PASSWORD: repsol-local
       SESSION_DRIVER: database
@@ -27,6 +27,16 @@ services:
     volumes:
       - private-files:/var/www/html/storage/app/private
       - ./resources/excel:/var/www/html/resources/excel:ro
+
+  scheduler:
+    build: .
+    command: ["php", "artisan", "schedule:work"]
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment: *app-environment
 
   db:
     image: docker.io/library/postgres:18-alpine

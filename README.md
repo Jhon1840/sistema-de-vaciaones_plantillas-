@@ -43,6 +43,32 @@ Sistema en Laravel 13 y Filament 4 con PostgreSQL 18. El DBML de origen y sus mi
 
    La semilla de demostración prepara dos empleados, sucursales, saldos iniciales y tipos de licencia. Para una instalación con datos propios, el registro público está deshabilitado y puedes crear el primer administrador con `podman compose exec app php artisan access:bootstrap correo@ejemplo.com --create`.
 
+## Vacaciones por aniversario
+
+El servicio `scheduler` de Compose ejecuta `php artisan vacations:accrue` cada hora. Para incorporar el cambio a una instalación existente, ejecuta `podman compose up -d --build app scheduler` después de revisar los saldos iniciales. Fuera de Compose, mantén activo el programador de Laravel.
+
+El proceso acredita a empleados activos sin archivar 15 días por cada aniversario del 1 al 5, 20 del 6 al 10 y 30 desde el 11. Usa la fecha de antigüedad o, si falta, la de ingreso. Para el 29 de febrero usa el 28 en años no bisiestos.
+
+Se recuperan los aniversarios pendientes posteriores al último saldo inicial (`OPENING_BALANCE`) o a la última acreditación, lo que sea más reciente. Sin ambos registros se calcula desde el primer aniversario. Los ajustes manuales y descuentos se conservan.
+
+### Corrección de acreditaciones anteriores de LATCO
+
+Antes de actualizar una instalación que ya usa la política `BO-ANNIVERSARY`, respalda la base y detén el programador anterior. Despliega el código actualizado, ejecuta `php artisan migrate --force` y activa un solo programador. La migración `2026_12_22_000001_correct_vacation_anniversaries` ajusta los tramos y conserva cada movimiento original. Registra `ANNIVERSARY_CORRECTION` por −5 días al quinto aniversario acreditado con 20 o −10 al décimo acreditado con 30. El saldo se obtiene sumando ambos movimientos. La migración exige una acreditación original coincidente y se detiene si detecta una reversión vinculada.
+
+Para consultar las correcciones aplicadas en PostgreSQL, ejecuta
+
+```sql
+SELECT e.employee_code, v.entry_date, g.completed_service_years,
+       v.delta_days AS ajuste, g.days_awarded AS dias_corregidos
+FROM vacation_ledger v
+JOIN employees e ON e.id = v.employee_id
+JOIN vacation_grants g ON g.id = v.grant_id
+WHERE v.entry_type = 'ANNIVERSARY_CORRECTION'
+ORDER BY v.entry_date, e.employee_code;
+```
+
+En Compose, `LATCO_LOCAL_DB` permite seleccionar una base restaurada en el servidor local. Su valor predeterminado es `repsol`.
+
 ## Carga inicial de LATCO en producción
 
 Monta estos Excel de forma privada y de solo lectura en `resources/excel` antes de ejecutar `php artisan migrate --force`:

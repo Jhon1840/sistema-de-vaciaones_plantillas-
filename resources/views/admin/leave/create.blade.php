@@ -51,5 +51,5 @@
     <script>
         window.leaveFormData = {{ Illuminate\Support\Js::from(['types' => $types, 'reason' => old('reason_id', $editing->reason_id ?? null)]) }};
     </script>
-    <script src="{{ asset('leave-form.js') }}?v=2" defer></script>
+    <script src="{{ asset('leave-form.js') }}?v=3" defer></script>
 </x-workforce.page>

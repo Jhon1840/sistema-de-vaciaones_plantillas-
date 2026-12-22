@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Services\OperatingCompany;
+use App\Services\VacationMovements;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
@@ -28,7 +29,7 @@ final class VacationHistoryController extends Controller
         $requests = (clone $employees)->join('leave_requests as r', 'r.employee_id', '=', 'e.id')
             ->join('leave_request_types as t', 't.id', '=', 'r.request_type_id')
             ->where('t.company_id', $companyId)->where('t.code', 'vacation');
-        $movements = (clone $employees)->join('vacation_ledger as v', 'v.employee_id', '=', 'e.id')
+        $movements = (clone $employees)->joinSub(VacationMovements::query(), 'v', 'v.employee_id', '=', 'e.id')
             ->leftJoin('leave_requests as r', fn ($join) => $join->on('r.id', '=', 'v.request_id')->on('r.employee_id', '=', 'e.id'));
         $this->joinBranch($requests, $companyId, 'r.start_date');
         $this->joinBranch($movements, $companyId, 'v.entry_date');
@@ -61,7 +62,7 @@ final class VacationHistoryController extends Controller
                 ->selectRaw('coalesce(r.branch_name, b.name) as branch_name, r.calendar_summary is not null as has_detail')
                 ->orderByDesc('r.start_date')->orderByDesc('r.id')->paginate(20, pageName: 'requests_page')->withQueryString(),
             'movements' => $movements->select([
-                'v.entry_date', 'v.entry_type', 'v.delta_days', 'v.note', 'r.request_no',
+                'v.entry_date', 'v.entry_type', 'v.delta_days', 'v.actor_name', 'v.note', 'r.request_no',
             ])->selectRaw("coalesce(r.employee_name, $employeeName) as employee_name")
                 ->selectRaw('coalesce(r.branch_name, b.name) as branch_name')
                 ->orderByDesc('v.entry_date')->orderByDesc('v.id')->paginate(20, pageName: 'movements_page')->withQueryString(),

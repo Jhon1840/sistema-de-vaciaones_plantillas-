@@ -6,6 +6,8 @@ use App\Models\User;
 use Database\Seeders\LeaveModuleSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use OpenSpout\Reader\XLSX\Reader;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Tests\TestCase;
 
 class LeaveWorkflowTest extends TestCase
@@ -241,6 +243,119 @@ class LeaveWorkflowTest extends TestCase
             ->assertViewHas('events', fn (array $events): bool => $events['2026-11-27'][0]->id === $permissionRequest);
         $this->get($calendar.'?month=2026-12&area=Otra')->assertOk()->assertViewHas('events', []);
         $this->actingAs(User::factory()->create())->get($calendar)->assertForbidden();
+    }
+
+    public function test_leave_report_filters_absence_days_and_exports_the_same_rows(): void
+    {
+        [, $approver, $payload] = $this->fixture();
+        $this->travelTo(now('America/La_Paz')->setDate(2026, 11, 26)->setTime(12, 0));
+        $this->actingAs($approver)->post('/admin/leave', [
+            ...$payload, 'start_date' => '2026-11-30', 'end_date' => '2026-12-02', 'half_days' => ['2026-12-01'],
+        ])->assertSessionHasNoErrors();
+        $vacation = DB::table('leave_requests')->sole();
+        DB::table('leave_requests')->where('id', $vacation->id)
+            ->update(['request_no' => '00000043', 'area_name' => 'Operaciones']);
+
+        $permission = DB::table('leave_request_types')->where('code', 'permission')->value('id');
+        $reason = DB::table('leave_reasons')->where('request_type_id', $permission)->value('id');
+        $this->post('/admin/leave', [
+            ...$payload, 'request_type_id' => $permission, 'reason_id' => $reason,
+            'start_date' => '2026-12-01', 'end_date' => '2026-12-01', 'half_days' => [],
+            'start_time' => '08:00', 'end_time' => '09:30', 'applicant_comment' => 'Consulta externa',
+        ])->assertSessionHasNoErrors();
+        $permissionId = DB::table('leave_requests')->max('id');
+        DB::table('leave_requests')->where('id', $permissionId)->update(['area_name' => 'Operaciones']);
+
+        $this->get(route('admin.leave.report'))->assertOk()
+            ->assertViewHas('rows', fn ($rows) => $rows->total() === 1 && $rows->items()[0]->work_date === '2026-11-30');
+
+        $filters = [
+            'from' => '2026-12-01', 'to' => '2026-12-01', 'branch' => $vacation->branch_id,
+            'area' => 'Operaciones', 'q' => 'ana paz',
+        ];
+        $this->get(route('admin.leave.report', $filters))->assertOk()
+            ->assertSeeText('Operaciones')->assertSeeText('0.5 D')->assertSeeText('1 H 30 min')
+            ->assertViewHas('rows', fn ($rows) => $rows->total() === 2);
+        $this->get(route('admin.leave.report', [...$filters, 'area' => 'Otra']))
+            ->assertOk()->assertSeeText('No se encontraron licencias');
+
+        $download = $this->get(route('admin.leave.report.download', [...$filters, 'type' => $payload['request_type_id']]))
+            ->assertOk()->assertDownload('licencias-2026-12-01-2026-12-01.xlsx');
+        $this->assertInstanceOf(BinaryFileResponse::class, $download->baseResponse);
+        $path = $download->baseResponse->getFile()->getPathname();
+        $reader = new Reader;
+        $reader->open($path);
+        try {
+            $sheet = $reader->getSheetIterator()->current();
+            $values = array_map(fn ($row) => $row->toArray(), iterator_to_array($sheet->getRowIterator(), false));
+            $this->assertCount(2, $values);
+            $this->assertSame('00000043', $values[1][3]);
+            $this->assertSame('01/12/2026', $values[1][6]);
+            $this->assertSame('0.5 D', $values[1][7]);
+        } finally {
+            $reader->close();
+            unlink($path);
+        }
+
+        $this->post(route('admin.leave.cancel', $permissionId))->assertSessionHasNoErrors();
+        $this->get(route('admin.leave.report', [...$filters, 'state' => 'cancelled']))
+            ->assertOk()->assertViewHas('rows', fn ($rows) => $rows->total() === 1);
+        $this->actingAs(User::factory()->create())->get(route('admin.leave.report', $filters))->assertForbidden();
+        $this->get(route('admin.leave.report.download', $filters))->assertForbidden();
+    }
+
+    public function test_vacation_history_identifies_the_operator_and_system_movements(): void
+    {
+        [, $operator, $payload] = $this->fixture();
+        $this->actingAs($operator)->post('/admin/leave', $payload)->assertSessionHasNoErrors();
+        foreach (['OPENING_BALANCE', 'ANNIVERSARY_GRANT'] as $type) {
+            DB::table('vacation_ledger')->insert([
+                'employee_id' => $payload['employee_id'], 'entry_date' => '2026-11-01', 'recorded_at' => now(),
+                'entry_type' => $type, 'delta_days' => '15.00', 'source_key' => $type,
+            ]);
+        }
+        $this->get(route('admin.leave.vacation-history', ['employee' => $payload['employee_id']]))
+            ->assertOk()->assertSeeText('Usuario')->assertSeeText('Sistema')->assertSeeText($operator->name)
+            ->assertViewHas('movements', function ($movements) use ($operator) {
+                $actors = $movements->getCollection()->pluck('actor_name', 'entry_type');
+
+                return $actors['leave_approved'] === $operator->name
+                    && $actors['OPENING_BALANCE'] === 'Sistema' && $actors['Vacacion anual'] === 'Sistema';
+            });
+    }
+
+    public function test_vacation_report_requires_one_employee_and_displays_only_charged_dates_in_range(): void
+    {
+        [, $approver, $payload] = $this->fixture();
+        $url = 'admin.leave.vacation-report';
+        $filters = ['employee' => $payload['employee_id'], 'from' => '2026-12-01', 'to' => '2026-12-01'];
+        $this->actingAs($approver)->get(route($url))->assertOk()->assertSee('Generar reporte')->assertDontSee('SALDO INICIAL')
+            ->assertSee('dateTimePickerFormComponent')->assertDontSee('type="date"', false);
+        $this->get(route('admin.leave.create'))->assertOk()->assertSee('dateTimePickerFormComponent')
+            ->assertSee('name="start_date"', false)->assertSee('name="end_date"', false);
+        \Livewire\Livewire::test(\App\Livewire\VacationHistoryFilters::class, ['filters' => [], 'report' => true])
+            ->call('apply')->assertHasErrors(['data.employee', 'data.from', 'data.to'])
+            ->set('data.from', '2026-12-02')->set('data.to', '2026-12-01')
+            ->call('apply')->assertHasErrors(['data.to'])->assertSee('La fecha final debe ser igual o posterior')
+            ->set('data.employee', $filters['employee'])->set('data.from', $filters['from'])->set('data.to', $filters['to'])
+            ->call('apply')->assertHasNoErrors()->assertRedirect(route($url, $filters));
+        $this->getJson(route($url, ['employee' => $payload['employee_id']]))->assertUnprocessable();
+        $this->getJson(route($url, [...$filters, 'from' => '2026-12-02']))->assertUnprocessable();
+        $this->getJson(route($url.'.download', [...$filters, 'employee' => 999999]))->assertUnprocessable();
+        DB::table('vacation_ledger')->insert([
+            'employee_id' => $payload['employee_id'], 'entry_date' => '2026-11-27', 'recorded_at' => now(),
+            'entry_type' => 'OPENING_BALANCE', 'delta_days' => '15.00', 'source_key' => 'opening',
+        ]);
+        $this->post('/admin/leave', [
+            ...$payload, 'start_date' => '2026-11-30', 'end_date' => '2026-12-02', 'half_days' => ['2026-12-01'],
+            'applicant_comment' => 'Descanso solicitado',
+        ])->assertSessionHasNoErrors();
+        $this->get(route($url, $filters))->assertOk()->assertSee('Descanso solicitado')
+            ->assertViewHas('rows', fn ($rows) => count($rows) === 2 && $rows[0][5] === 14.0
+                && $rows[1][2] === '01/12/2026' && $rows[1][4] === 0.5 && $rows[1][5] === 13.5);
+        $download = $this->get(route($url.'.download', $filters))->assertOk()->assertDownload();
+        $this->assertStringStartsWith('PK', $download->streamedContent());
+        $this->actingAs(User::factory()->create())->get(route($url, $filters))->assertForbidden();
     }
 
     private function fixture(): array

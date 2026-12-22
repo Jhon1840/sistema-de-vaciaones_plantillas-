@@ -133,7 +133,10 @@ field('employee_search').addEventListener('input', () => {
 });
 field('request_type_id').addEventListener('change', () => setReasons(null));
 field('start_date').addEventListener('change', () => {
-    if (field('end_date').value < field('start_date').value) field('end_date').value = field('start_date').value;
+    if (field('end_date').value < field('start_date').value) {
+        field('end_date').value = field('start_date').value;
+        field('end_date').dispatchEvent(new Event('input', { bubbles: true }));
+    }
     preview();
 });
 field('end_date').addEventListener('change', preview);

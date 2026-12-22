@@ -2,7 +2,7 @@
     {{ $this->form }}
 
     <div class="workforce-actions">
-        <x-filament::button type="submit">Aplicar filtros</x-filament::button>
-        <x-filament::button tag="a" color="gray" :href="route('admin.leave.vacation-history')">Limpiar</x-filament::button>
+        <x-filament::button type="submit">{{ $report ? 'Generar reporte' : 'Aplicar filtros' }}</x-filament::button>
+        <x-filament::button tag="a" color="gray" :href="route($report ? 'admin.leave.vacation-report' : 'admin.leave.vacation-history')">Limpiar</x-filament::button>
     </div>
 </form>

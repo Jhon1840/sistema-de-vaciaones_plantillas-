@@ -4,7 +4,7 @@ namespace App\Livewire;
 
 use App\Services\EmployeeDirectory;
 use App\Services\OperatingCompany;
-use Filament\Forms\Components\DatePicker;
+use App\Support\WorkforceDatePicker;
 use Filament\Forms\Components\Select;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Concerns\InteractsWithSchemas;
@@ -13,6 +13,7 @@ use Filament\Schemas\Schema;
 use Illuminate\Contracts\View\View;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Livewire\Attributes\Locked;
 use Livewire\Component;
 
 /**
@@ -25,14 +26,18 @@ final class VacationHistoryFilters extends Component implements HasSchemas
     /** @var array<string, mixed> */
     public array $data = [];
 
+    #[Locked]
+    public bool $report = false;
+
     public function boot(): void
     {
         Gate::authorize('leave.view');
     }
 
     /** @param array<string, mixed> $filters */
-    public function mount(array $filters): void
+    public function mount(array $filters, bool $report = false): void
     {
+        $this->report = $report;
         $this->form->fill($filters);
     }
 
@@ -44,7 +49,8 @@ final class VacationHistoryFilters extends Component implements HasSchemas
         return $schema->components([
             Select::make('employee')
                 ->label('Empleado')
-                ->placeholder('Todos los empleados')
+                ->placeholder($this->report ? 'Buscar por nombre o código' : 'Todos los empleados')
+                ->required($this->report)
                 ->searchable()
                 ->searchPrompt('Escribe un nombre o código')
                 ->searchingMessage('Buscando empleados…')
@@ -54,16 +60,19 @@ final class VacationHistoryFilters extends Component implements HasSchemas
                 ->getOptionLabelUsing(fn (string $value): ?string => ctype_digit($value) ? $directory->optionLabel($companyId, (int) $value) : null)
                 ->columnSpan(['lg' => 2]),
             Select::make('branch')->label('Sucursal')->placeholder('Todas')
+                ->hidden($this->report)
                 ->options(fn (): array => DB::table('branches')->where('company_id', $companyId)->orderBy('name')->pluck('name', 'id')->all()),
-            DatePicker::make('from')->label('Desde'),
-            DatePicker::make('to')->label('Hasta')
+            WorkforceDatePicker::make('from')->label('Desde')->required($this->report),
+            WorkforceDatePicker::make('to')->label('Hasta')->required($this->report)
+                ->validationMessages(['after_or_equal' => 'La fecha final debe ser igual o posterior a la fecha inicial.'])
                 ->afterOrEqual(fn (Get $get): ?string => filled($get('from')) ? 'from' : null),
-        ])->columns(['md' => 2, 'lg' => 5])->statePath('data');
+        ])->columns(['md' => 2, 'lg' => $this->report ? 4 : 5])->statePath('data');
     }
 
     public function apply(): void
     {
-        $this->redirectRoute('admin.leave.vacation-history', array_filter($this->form->getState(), filled(...)));
+        $this->redirectRoute($this->report ? 'admin.leave.vacation-report' : 'admin.leave.vacation-history',
+            array_filter($this->form->getState(), filled(...)));
     }
 
     public function render(): View

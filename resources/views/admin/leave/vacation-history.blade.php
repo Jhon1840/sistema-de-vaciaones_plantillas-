@@ -42,7 +42,7 @@
     <x-filament::section heading="Movimientos del saldo" description="El rango se aplica a la fecha del movimiento.">
         <div class="workforce-table-wrap">
             <table class="workforce-table">
-                <thead><tr><th>Fecha</th><th>Empleado</th><th>Sucursal</th><th>Movimiento</th><th>Días</th><th>Solicitud</th><th>Nota</th></tr></thead>
+                <thead><tr><th>Fecha</th><th>Empleado</th><th>Sucursal</th><th>Movimiento</th><th>Días</th><th>Usuario</th><th>Solicitud</th><th>Nota</th></tr></thead>
                 <tbody>
                     @forelse ($movements as $movement)
                         <tr>
@@ -56,10 +56,11 @@
                                 default => $movement->entry_type,
                             } }}</td>
                             <td>{{ $movement->delta_days > 0 ? '+' : '' }}{{ $movement->delta_days }}</td>
-                            <td>{{ $movement->request_no ?? '—' }}</td><td>{{ $movement->note ?? '—' }}</td>
+                            <td>{{ $movement->actor_name }}</td>
+                            <td style="overflow-wrap: anywhere">{{ $movement->request_no ?? '—' }}</td><td>{{ $movement->note ?? '—' }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="7">No se encontraron movimientos de vacaciones.</td></tr>
+                        <tr><td colspan="8">No se encontraron movimientos de vacaciones.</td></tr>
                     @endforelse
                 </tbody>
             </table>

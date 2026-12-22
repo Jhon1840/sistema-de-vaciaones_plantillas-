@@ -5,11 +5,13 @@ use App\Http\Controllers\Admin\AttendanceController;
 use App\Http\Controllers\Admin\EmployeeController;
 use App\Http\Controllers\Admin\EmployeeImportController;
 use App\Http\Controllers\Admin\LeaveCalendarController;
+use App\Http\Controllers\Admin\LeaveReportController;
 use App\Http\Controllers\Admin\LeaveRequestController;
 use App\Http\Controllers\Admin\MinistryPayrollReportController;
 use App\Http\Controllers\Admin\MonthlyPayrollController;
 use App\Http\Controllers\Admin\UserAccountController;
 use App\Http\Controllers\Admin\VacationHistoryController;
+use App\Http\Controllers\Admin\VacationReportController;
 use App\Http\Middleware\EnsureActiveUser;
 use Illuminate\Support\Facades\Route;
 
@@ -28,7 +30,11 @@ Route::middleware(['auth', EnsureActiveUser::class, 'verified'])->prefix('admin'
         ->can('attendance.view')->can('attendance.edit')->name('attendance.days.update');
     Route::get('leave', [LeaveRequestController::class, 'index'])->can('leave.view')->name('leave.index');
     Route::get('leave/calendar', LeaveCalendarController::class)->can('leave.view')->name('leave.calendar');
+    Route::get('leave/report', [LeaveReportController::class, 'index'])->can('leave.view')->name('leave.report');
+    Route::get('leave/report.xlsx', [LeaveReportController::class, 'download'])->can('leave.view')->name('leave.report.download');
     Route::get('leave/vacation-history', VacationHistoryController::class)->can('leave.view')->name('leave.vacation-history');
+    Route::get('leave/vacation-report', [VacationReportController::class, 'index'])->can('leave.view')->name('leave.vacation-report');
+    Route::get('leave/vacation-report.xlsx', [VacationReportController::class, 'download'])->can('leave.view')->name('leave.vacation-report.download');
     Route::get('leave/create', [LeaveRequestController::class, 'create'])->can('leave.create')->name('leave.create');
     Route::get('leave/employees', [LeaveRequestController::class, 'employees'])->can('leave.create')->name('leave.employees');
     Route::get('leave/preview', [LeaveRequestController::class, 'preview'])->can('leave.create')->name('leave.preview');
